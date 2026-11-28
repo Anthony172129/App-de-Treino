@@ -68,26 +68,7 @@ const DEFAULT_STATE = {
   missedReasons: [],
   trainingDays: [1, 2, 3, 4, 5, 6],
   bestStreak: 0,
-  workouts: [
-    { id: 'a', nome: 'Treino A', foco: 'Peito e tríceps', exercicios: [
-      { nome: 'Supino reto', series: 4, reps: '10', carga: '40' },
-      { nome: 'Supino inclinado halteres', series: 3, reps: '12', carga: '14' },
-      { nome: 'Crucifixo', series: 3, reps: '12', carga: '10' },
-      { nome: 'Tríceps corda', series: 4, reps: '12', carga: '20' },
-    ] },
-    { id: 'b', nome: 'Treino B', foco: 'Costas e bíceps', exercicios: [
-      { nome: 'Puxada frontal', series: 4, reps: '10', carga: '45' },
-      { nome: 'Remada curvada', series: 4, reps: '10', carga: '30' },
-      { nome: 'Rosca direta', series: 3, reps: '12', carga: '12' },
-      { nome: 'Rosca martelo', series: 3, reps: '12', carga: '10' },
-    ] },
-    { id: 'c', nome: 'Treino C', foco: 'Pernas e ombros', exercicios: [
-      { nome: 'Agachamento livre', series: 4, reps: '10', carga: '50' },
-      { nome: 'Leg press', series: 4, reps: '12', carga: '120' },
-      { nome: 'Cadeira extensora', series: 3, reps: '15', carga: '35' },
-      { nome: 'Desenvolvimento', series: 4, reps: '10', carga: '12' },
-    ] },
-  ],
+  workouts: [],
   measures: [],
   log: {},
 };
@@ -247,6 +228,10 @@ function hydrateState(saved) {
     notifications: { ...base.notifications, ...(saved.notifications || {}) },
     missedReasons: saved.missedReasons || [],
   };
+  // Remove treinos demonstrativos antigos ('a', 'b', 'c') que possam estar no localStorage
+  if (Array.isArray(merged.workouts)) {
+    merged.workouts = merged.workouts.filter(w => !['a', 'b', 'c'].includes(String(w.id)));
+  }
   if (!['admin', 'trainer', 'user'].includes(merged.profile.role)) {
     merged.profile.role = 'user';
   }
@@ -495,24 +480,22 @@ async function fetchUserDataFromSupabase(userId, email) {
       st.missedReasons = Array.isArray(pf.missed_reasons) ? pf.missed_reasons : [];
     }
 
-    if (workoutsRes.data && workoutsRes.data.length) {
-      st.workouts = workoutsRes.data.map(w => ({
-        id: w.id,
-        nome: w.nome,
-        foco: w.foco || '',
-        trainer_id: w.trainer_id || null,
-        gerado_por_ia: Boolean(w.gerado_por_ia),
-        exercicios: (w.workout_exercises || [])
-          .sort((a, b) => (a.ordem || 0) - (b.ordem || 0))
-          .map(ex => ({
-            id: ex.id,
-            nome: ex.nome,
-            series: Number(ex.series) || 3,
-            reps: String(ex.reps || '10'),
-            carga: String(ex.carga || ''),
-          })),
-      }));
-    }
+    st.workouts = (workoutsRes.data || []).map(w => ({
+      id: w.id,
+      nome: w.nome,
+      foco: w.foco || '',
+      trainer_id: w.trainer_id || null,
+      gerado_por_ia: Boolean(w.gerado_por_ia),
+      exercicios: (w.workout_exercises || [])
+        .sort((a, b) => (a.ordem || 0) - (b.ordem || 0))
+        .map(ex => ({
+          id: ex.id,
+          nome: ex.nome,
+          series: Number(ex.series) || 3,
+          reps: String(ex.reps || '10'),
+          carga: String(ex.carga || ''),
+        })),
+    }));
 
     st.log = {};
     const ensureDay = k => (st.log[k] ||= EMPTY_DAY());

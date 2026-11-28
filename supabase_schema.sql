@@ -160,37 +160,6 @@ begin
   insert into public.body_measurements (user_id, data, peso)
   values (new.id, current_date, v_peso);
 
-  -- Cria fichas padrão A, B e C para o novo usuário
-  insert into public.workouts (user_id, nome, foco, ordem)
-  values (new.id, 'Treino A', 'Peito e tríceps', 1)
-  returning id into v_w_a;
-
-  insert into public.workout_exercises (workout_id, nome, series, reps, carga, ordem) values
-    (v_w_a, 'Supino reto', 4, '10', '40', 1),
-    (v_w_a, 'Supino inclinado halteres', 3, '12', '14', 2),
-    (v_w_a, 'Crucifixo', 3, '12', '10', 3),
-    (v_w_a, 'Tríceps corda', 4, '12', '20', 4);
-
-  insert into public.workouts (user_id, nome, foco, ordem)
-  values (new.id, 'Treino B', 'Costas e bíceps', 2)
-  returning id into v_w_b;
-
-  insert into public.workout_exercises (workout_id, nome, series, reps, carga, ordem) values
-    (v_w_b, 'Puxada frontal', 4, '10', '45', 1),
-    (v_w_b, 'Remada curvada', 4, '10', '30', 2),
-    (v_w_b, 'Rosca direta', 3, '12', '12', 3),
-    (v_w_b, 'Rosca martelo', 3, '12', '10', 4);
-
-  insert into public.workouts (user_id, nome, foco, ordem)
-  values (new.id, 'Treino C', 'Pernas e ombros', 3)
-  returning id into v_w_c;
-
-  insert into public.workout_exercises (workout_id, nome, series, reps, carga, ordem) values
-    (v_w_c, 'Agachamento livre', 4, '10', '50', 1),
-    (v_w_c, 'Leg press', 4, '12', '120', 2),
-    (v_w_c, 'Cadeira extensora', 3, '15', '35', 3),
-    (v_w_c, 'Desenvolvimento', 4, '10', '12', 4);
-
   return new;
 end;
 $$;
