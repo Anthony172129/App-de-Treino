@@ -316,15 +316,18 @@ async function initSupabase() {
   return true;
 }
 
-// Cria conta de novo usuário em segundo plano (sem desconectar o Administrador atual)
-async function adminCreateNewAccount({ email, password, nome, role }) {
+// Cache dos planos de treino dos alunos do Personal Trainer: { [studentId]: [workout, ...] }
+let studentWorkoutsMap = {};
+
+// Cria conta de novo usuário em segundo plano (sem desconectar o Admin ou Personal Trainer atual)
+async function adminCreateNewAccount({ email, password, nome, role, trainerId = null }) {
   const cleanEmail = email.toLowerCase().trim();
   const cleanRole = ['admin', 'trainer', 'user'].includes(role) ? role : 'user';
   const cleanNome = nome.trim() || cleanEmail.split('@')[0];
 
   if (sb && window.PulsoSupabase && window.supabase?.createClient) {
     const creds = window.PulsoSupabase.getCredentials();
-    // Instância isolada com persistSession: false para não sobrescrever a sessão do Admin logado
+    // Instância isolada com persistSession: false para não sobrescrever a sessão do Admin/Personal logado
     const tempClient = window.supabase.createClient(creds.url, creds.anonKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
@@ -336,6 +339,7 @@ async function adminCreateNewAccount({ email, password, nome, role }) {
         data: {
           nome: cleanNome,
           role: cleanRole,
+          trainer_id: trainerId || '',
           sexo: 'm',
           nascimento: { dia: 1, mes: 1, ano: 2000 },
           idade: 25,
@@ -350,30 +354,54 @@ async function adminCreateNewAccount({ email, password, nome, role }) {
     if (error) throw error;
     const newUserId = data?.user?.id || uid();
 
-    // O Admin logado (sb) garante que a role e o perfil na tabela public.profiles estejam atualizados
+    // O Admin ou Personal logado (sb) garante que a role, o trainer_id e o perfil na tabela public.profiles estejam atualizados
     await sb.from('profiles').upsert({
       id: newUserId,
       email: cleanEmail,
       nome: cleanNome,
       role: cleanRole,
+      trainer_id: trainerId || null,
       configurado: false,
     });
 
     const accs = loadAccounts();
-    accs[cleanEmail] = { id: newUserId, email: cleanEmail, senha: password, nome: cleanNome, role: cleanRole };
+    accs[cleanEmail] = {
+      id: newUserId,
+      email: cleanEmail,
+      senha: password,
+      nome: cleanNome,
+      role: cleanRole,
+      trainer_id: trainerId || null,
+    };
     saveAccounts(accs);
     await fetchAllProfilesForAdminOrTrainer();
-    return { id: newUserId, email: cleanEmail, role: cleanRole };
+    return { id: newUserId, email: cleanEmail, role: cleanRole, trainer_id: trainerId };
   }
 
   // Fallback local se estiver offline
   const accs = loadAccounts();
   if (accs[cleanEmail]) throw new Error('Este Gmail já está cadastrado.');
   const newUserId = uid();
-  accs[cleanEmail] = { id: newUserId, email: cleanEmail, senha: password, nome: cleanNome, role: cleanRole };
+  accs[cleanEmail] = {
+    id: newUserId,
+    email: cleanEmail,
+    senha: password,
+    nome: cleanNome,
+    role: cleanRole,
+    trainer_id: trainerId || null,
+  };
   saveAccounts(accs);
+  // Inicializa o estado local do novo aluno com os treinos iniciais
+  const studentSt = structuredClone(DEFAULT_STATE);
+  studentSt.profile.id = newUserId;
+  studentSt.profile.email = cleanEmail;
+  studentSt.profile.nome = cleanNome;
+  studentSt.profile.role = cleanRole;
+  studentSt.profile.trainer_id = trainerId || null;
+  localStorage.setItem(userStorageKey(cleanEmail), JSON.stringify(studentSt));
+
   await fetchAllProfilesForAdminOrTrainer();
-  return { id: newUserId, email: cleanEmail, role: cleanRole };
+  return { id: newUserId, email: cleanEmail, role: cleanRole, trainer_id: trainerId };
 }
 
 async function syncProfileToSupabase() {
@@ -552,10 +580,39 @@ async function fetchAllProfilesForAdminOrTrainer() {
       const { data, error } = await sb.from('profiles').select('*').order('created_at', { ascending: false });
       if (!error && data) {
         allProfilesList = data;
-        return data;
       }
+      const { data: allW, error: wErr } = await sb
+        .from('workouts')
+        .select('*, workout_exercises(*)')
+        .order('ordem', { ascending: true });
+      if (!wErr && allW) {
+        const grouped = {};
+        allW.forEach(w => {
+          const uidKey = String(w.user_id);
+          (grouped[uidKey] ||= []).push({
+            id: w.id,
+            user_id: w.user_id,
+            nome: w.nome,
+            foco: w.foco || '',
+            trainer_id: w.trainer_id || null,
+            gerado_por_ia: Boolean(w.gerado_por_ia),
+            exercicios: (w.workout_exercises || [])
+              .sort((a, b) => (a.ordem || 0) - (b.ordem || 0))
+              .map(ex => ({
+                id: ex.id,
+                nome: ex.nome,
+                series: Number(ex.series) || 3,
+                reps: String(ex.reps || '10'),
+                carga: String(ex.carga || ''),
+              })),
+          });
+        });
+        studentWorkoutsMap = grouped;
+      }
+      if (allProfilesList.length) return allProfilesList;
     } catch (e) { /* fallback local */ }
   }
+
   const accs = loadAccounts();
   allProfilesList = Object.values(accs).map(a => ({
     id: a.id || a.email,
@@ -567,6 +624,13 @@ async function fetchAllProfilesForAdminOrTrainer() {
     meta_agua: a.meta_agua || 2650,
     pontuacao: a.pontuacao || 0,
   }));
+
+  const localMap = {};
+  allProfilesList.forEach(u => {
+    const st = loadUserState(u.email);
+    localMap[String(u.id)] = st.workouts || [];
+  });
+  studentWorkoutsMap = localMap;
   return allProfilesList;
 }
 
@@ -1220,54 +1284,94 @@ function renderAdminAi() {
 
 /* =========================================================================
    ABA EXCLUSIVA DO PERSONAL TRAINER (/app/alunos — role === 'trainer' ou 'admin')
+   - Registra novos alunos (já define role = 'user' e trainer_id = ID do personal logado)
+   - Exibe apenas os alunos registrados/vinculados a este personal
+   - Mostra todo o plano de treino de cada aluno com opções de Adicionar, Editar e Remover
    ========================================================================= */
 function renderAlunos() {
+  // Para o Personal Trainer, exibe APENAS os alunos cujo trainer_id é o próprio personal (Admin pode ver todos os alunos)
   const myStudents = allProfilesList.filter(u =>
-    S.profile.role === 'admin' ? u.role === 'user' : (u.trainer_id === currentUserId || u.role === 'user')
+    S.profile.role === 'admin'
+      ? u.role === 'user'
+      : (u.role === 'user' && String(u.trainer_id) === String(currentUserId))
   );
 
   return `
   <div class="card">
+    <h2>${ICON.plus} Registrar Novo Aluno</h2>
+    <p class="sub">Crie a conta do seu aluno definindo o Gmail e a senha inicial. A conta será criada automaticamente como <b>Aluno</b> e vinculada diretamente a você como Personal Trainer.</p>
+    <form class="form" data-form="trainer-create-student">
+      <div class="row">
+        <label class="field">
+          <span>Nome completo do aluno *</span>
+          <input name="nome" type="text" required placeholder="Ex.: Gabriel Souza" />
+        </label>
+        <label class="field">
+          <span>Gmail do aluno *</span>
+          <input name="email" type="email" required placeholder="aluno@gmail.com" />
+        </label>
+        <label class="field">
+          <span>Senha inicial * (mín. 6)</span>
+          <input name="senha" type="password" minlength="6" required placeholder="Defina a senha" />
+        </label>
+      </div>
+      <div>
+        <button type="submit" class="btn primary">${ICON.plus}<span>Cadastrar aluno na minha carteira</span></button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
     <div class="card-head">
       <div>
-        <h2>${ICON.users} Meus Alunos Vinculados (Personal Trainer)</h2>
-        <p class="sub">Acompanhe peso, hidratação, pontuação e prescreva fichas de treino diretamente para seus alunos (protegido via RLS <code>is_trainer_of</code>).</p>
+        <h2>${ICON.users} Meus Alunos (${myStudents.length})</h2>
+        <p class="sub">Gerencie todo o plano de treino dos alunos registrados por você: adicione novas fichas, edite exercícios/séries ou remova treinos.</p>
       </div>
-      <button class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar alunos</span></button>
+      <button class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>
     </div>
+
     ${myStudents.length ? `
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Aluno</th>
-              <th>E-mail</th>
-              <th>Medidas & Objetivo</th>
-              <th>Meta de Água</th>
-              <th>Pontuação</th>
-              <th>Ações do Trainer</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${myStudents.map(st => {
-              const isMine = st.trainer_id === currentUserId;
-              return `
-              <tr>
-                <td><b>${esc(st.nome || 'Aluno')}</b> ${isMine ? '<span class="role-chip trainer">Meu Aluno</span>' : ''}</td>
-                <td>${esc(st.email || '')}</td>
-                <td>${st.peso || 75} kg · ${st.altura_m || 1.75} m · ${esc(st.objetivo || 'manter')}</td>
-                <td>${fmt(st.meta_agua || 2650)} ml</td>
-                <td><b class="c-lime">${fmt(st.pontuacao || 0)} pts</b></td>
-                <td style="display:flex;gap:6px">
-                  ${!isMine ? `<button class="btn ghost small" data-action="claim-student" data-id="${esc(st.id)}">Vincular a mim</button>` : ''}
-                  <button class="btn primary small" data-action="prescribe-workout" data-id="${esc(st.id)}" data-name="${esc(st.nome || st.email)}">+ Prescrever Treino</button>
-                </td>
-              </tr>`;
-            }).join('')}
-          </tbody>
-        </table>
+      <div style="display:grid;gap:16px;margin-top:8px">
+        ${myStudents.map(st => {
+          const stWorkouts = studentWorkoutsMap[String(st.id)] || [];
+          return `
+          <div class="plan" style="padding:18px;border:1px solid var(--line)">
+            <div class="card-head" style="margin-bottom:12px">
+              <div>
+                <div class="plan-name" style="font-size:1.1rem">${esc(st.nome || 'Aluno')} <span class="role-chip user">Aluno</span></div>
+                <div class="plan-focus">${esc(st.email || '')} · ${st.peso || 75} kg · ${st.altura_m || 1.75} m · Meta água: ${fmt(st.meta_agua || 2650)} ml · <b class="c-lime">${fmt(st.pontuacao || 0)} pts</b></div>
+              </div>
+              <button class="btn primary small" data-action="prescribe-workout" data-id="${esc(st.id)}" data-name="${esc(st.nome || st.email)}">${ICON.plus}<span>Adicionar Plano de Treino</span></button>
+            </div>
+
+            <div class="group-title" style="margin-top:6px">
+              <span>Plano de Treino do Aluno (${stWorkouts.length} ${stWorkouts.length === 1 ? 'ficha' : 'fichas'})</span>
+            </div>
+
+            ${stWorkouts.length ? `
+              <div style="display:grid;gap:10px">
+                ${stWorkouts.map(w => `
+                  <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2)">
+                    <div>
+                      <div class="t"><b>${esc(w.nome)}</b> ${w.foco ? `— <span style="color:var(--muted)">${esc(w.foco)}</span>` : ''}</div>
+                      <div class="m" style="margin-top:4px;color:var(--text)">
+                        ${(w.exercicios || []).length
+                          ? w.exercicios.map(ex => `${esc(ex.nome)} (${ex.series}x${esc(ex.reps)})`).join(' · ')
+                          : 'Nenhum exercício cadastrado nesta ficha.'}
+                      </div>
+                    </div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap">
+                      <button type="button" class="btn ghost small" data-action="edit-student-workout" data-id="${esc(w.id)}" data-student-id="${esc(st.id)}" data-student-name="${esc(st.nome || st.email)}">Editar</button>
+                      <button type="button" class="btn danger small" data-action="del-student-workout" data-id="${esc(w.id)}" data-student-id="${esc(st.id)}">Remover</button>
+                    </div>
+                  </div>
+                `).join('')}
+              </div>
+            ` : '<p class="empty" style="padding:10px 0">Este aluno ainda não possui fichas de treino. Clique em "Adicionar Plano de Treino".</p>'}
+          </div>`;
+        }).join('')}
       </div>
-    ` : '<p class="empty">Nenhum aluno encontrado ainda.</p>'}
+    ` : '<p class="empty">Você ainda não cadastrou nenhum aluno. Utilize o formulário acima para registrar seu primeiro aluno.</p>'}
   </div>`;
 }
 
@@ -1353,7 +1457,7 @@ function renderInicio() {
   </div>`;
 }
 
-/* ---------- Tela: Treinos (Com Formulário Série por Série + Geração IA) ---------- */
+/* ---------- Tela: Treinos (Com Formulário Série por Série) ---------- */
 function startWorkoutExecution(workoutId) {
   const w = S.workouts.find(x => String(x.id) === String(workoutId));
   if (!w) return;
@@ -1451,6 +1555,7 @@ function renderTreinos() {
 
   const k = dkey(), st = streak(), sessions = peek(k).sessions;
   const now = new Date();
+  const canManageWorkouts = S.profile.role === 'trainer' || S.profile.role === 'admin';
 
   const start = addDays(now, -now.getDay() - 28);
   const firstUse = Object.keys(S.log).sort()[0] || k;
@@ -1467,12 +1572,15 @@ function renderTreinos() {
     <div class="card-head">
       <div>
         <h2>Meus treinos</h2>
-        <p class="sub">Toque em um treino para abrir a ficha e preencher as <b>Repetições e Carga</b> de cada série.</p>
+        <p class="sub">${canManageWorkouts
+          ? 'Toque em um treino para abrir a ficha e preencher as <b>Repetições e Carga</b> de cada série.'
+          : 'Planos prescritos pelo seu Personal Trainer. Toque em um treino para abrir e registrar suas séries.'}</p>
       </div>
+      ${canManageWorkouts ? `
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn body small" data-action="generate-quick-ai-workout">${ICON.sparkle}<span>Gerar Treino IA</span></button>
         <button class="btn primary small" data-action="new-workout" id="new-workout">${ICON.plus}<span>Criar novo treino</span></button>
-      </div>
+      </div>` : ''}
     </div>
     ${S.workouts.length ? S.workouts.map(w => `
       <div class="plan" id="plan-${w.id}">
@@ -1483,11 +1591,12 @@ function renderTreinos() {
           </div>
           <button type="button" class="btn primary small" data-action="open-workout-exec" data-id="${w.id}">Abrir e treinar →</button>
         </div>
+        ${canManageWorkouts ? `
         <div class="plan-actions">
           <button class="btn ghost small" data-action="edit-workout" data-id="${w.id}">Editar exercícios / séries</button>
           <button class="btn danger small" data-action="del-workout" data-id="${w.id}">Excluir</button>
-        </div>
-      </div>`).join('') : '<p class="empty">Nenhum treino cadastrado. Toque em "Criar novo treino".</p>'}
+        </div>` : ''}
+      </div>`).join('') : `<p class="empty">${canManageWorkouts ? 'Nenhum treino cadastrado. Toque em "Criar novo treino".' : 'Nenhum plano de treino prescrito pelo seu Personal Trainer ainda.'}</p>`}
   </div>
 
   <div class="grid-2">
@@ -2064,29 +2173,45 @@ const ACTIONS = {
     toast('Exercício removido do catálogo');
   },
   'generate-quick-ai-workout': () => {
+    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode criar planos de treino.');
     const focos = ['Peito e Tríceps', 'Costas e Bíceps', 'Pernas e Ombros'];
     const foco = focos[S.workouts.length % focos.length];
     generateWorkoutFromCatalog(foco);
   },
-  'claim-student': async id => {
-    if (sb && currentUserId) {
-      try {
-        await sb.from('profiles').update({ trainer_id: currentUserId }).eq('id', id);
-      } catch (e) { /* ignora */ }
-    }
-    const target = allProfilesList.find(u => String(u.id) === String(id));
-    if (target) target.trainer_id = currentUserId;
-    const accs = loadAccounts();
-    if (target && accs[target.email]) {
-      accs[target.email].trainer_id = currentUserId;
-      saveAccounts(accs);
-    }
-    render();
-    toast('Aluno vinculado à sua carteira de Personal Trainer');
-  },
   'prescribe-workout': (id, btn) => {
+    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode prescrever treinos.');
     selectedStudentId = id;
     openWorkoutDialog(null, id, btn.dataset.name);
+  },
+  'edit-student-workout': (id, btn) => {
+    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode editar treinos.');
+    const studentId = btn.dataset.studentId;
+    const studentName = btn.dataset.studentName;
+    const list = studentWorkoutsMap[String(studentId)] || [];
+    const workout = list.find(w => String(w.id) === String(id));
+    if (!workout) return toast('Ficha de treino não encontrada.');
+    openWorkoutDialog(workout, studentId, studentName);
+  },
+  'del-student-workout': async (id, btn) => {
+    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode remover treinos.');
+    const studentId = btn.dataset.studentId;
+    const list = studentWorkoutsMap[String(studentId)] || [];
+    const workout = list.find(w => String(w.id) === String(id));
+    if (!workout || !confirm(`Remover o plano "${workout.nome}" deste aluno?`)) return;
+
+    if (sb && currentUserId) {
+      try { await sb.from('workouts').delete().eq('id', id); } catch (e) { /* ignora */ }
+    }
+
+    studentWorkoutsMap[String(studentId)] = list.filter(w => String(w.id) !== String(id));
+    const stProfile = allProfilesList.find(u => String(u.id) === String(studentId));
+    if (stProfile?.email) {
+      const localSt = loadUserState(stProfile.email);
+      localSt.workouts = (localSt.workouts || []).filter(w => String(w.id) !== String(id));
+      localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
+    }
+    render();
+    toast('Plano de treino removido do aluno');
   },
   'open-missed-dialog': () => {
     const lastW = getLastWorkoutTimestamp();
@@ -2120,22 +2245,6 @@ const ACTIONS = {
       item.done = !item.done;
       row.classList.toggle('done', item.done);
     }
-  },
-  'open-cloud-dialog': () => {
-    const creds = window.PulsoSupabase ? window.PulsoSupabase.getCredentials() : { url: '', anonKey: '', isConfigured: false };
-    $('#supabase-url-input').value = creds.url || '';
-    $('#supabase-key-input').value = creds.anonKey || '';
-    $('#cloud-dialog-msg').textContent = creds.isConfigured
-      ? 'Cliente @supabase/supabase-js conectado.'
-      : 'Informe o SUPABASE_URL e SUPABASE_ANON_KEY do seu projeto.';
-    $('#cloud-dialog').showModal();
-  },
-  'close-cloud-dialog': () => $('#cloud-dialog').close(),
-  'clear-cloud-config': () => {
-    if (window.PulsoSupabase) window.PulsoSupabase.clearCredentials();
-    initSupabase();
-    $('#cloud-dialog').close();
-    toast('Credenciais personalizadas removidas.');
   },
   'add-water': async id => {
     const before = score().total;
@@ -2212,6 +2321,7 @@ const ACTIONS = {
     commit();
   },
   'del-workout': async id => {
+    if (S.profile.role === 'user') return toast('Apenas o seu Personal Trainer pode excluir planos de treino.');
     const w = S.workouts.find(x => String(x.id) === String(id));
     if (w && confirm(`Excluir "${w.nome}"?`)) {
       S.workouts = S.workouts.filter(x => String(x.id) !== String(id));
@@ -2221,8 +2331,14 @@ const ACTIONS = {
       commit('Treino excluído');
     }
   },
-  'new-workout': () => openWorkoutDialog(),
-  'edit-workout': id => openWorkoutDialog(S.workouts.find(x => String(x.id) === String(id))),
+  'new-workout': () => {
+    if (S.profile.role === 'user') return toast('Apenas o seu Personal Trainer pode criar planos de treino.');
+    openWorkoutDialog();
+  },
+  'edit-workout': id => {
+    if (S.profile.role === 'user') return toast('Apenas o seu Personal Trainer pode editar planos de treino.');
+    openWorkoutDialog(S.workouts.find(x => String(x.id) === String(id)));
+  },
   'add-ex-row': () => addExRow(),
   'del-ex-row': (id, btn) => btn.closest('.ex-row').remove(),
   'close-dialog': () => $('#workout-dialog').close(),
@@ -2247,7 +2363,7 @@ function openWorkoutDialog(w, targetUserId = '', targetStudentName = '') {
     dl.innerHTML = catalogExercises.map(c => `<option value="${esc(c.nome)}">${esc(c.grupo_muscular)}</option>`).join('');
   }
   $('#workout-dialog-title').textContent = targetStudentName
-    ? `Prescrever treino para ${targetStudentName}`
+    ? (w ? `Editar treino de ${targetStudentName}` : `Adicionar treino para ${targetStudentName}`)
     : (w ? 'Editar treino' : 'Novo treino');
   f.wid.value = w?.id || '';
   f.target_user_id.value = targetUserId || '';
@@ -2326,6 +2442,33 @@ const FORMS = {
       toast(`Conta ${email} criada com função "${role.toUpperCase()}"`);
     } catch (err) {
       toast('Erro ao criar conta: ' + (err.message || 'verifique os dados'));
+    }
+  },
+
+  'trainer-create-student': async f => {
+    if (S.profile.role !== 'trainer' && S.profile.role !== 'admin') {
+      return toast('Apenas Personal Trainers podem registrar novos alunos.');
+    }
+    const nome = f.nome.value.trim();
+    const email = f.email.value.trim().toLowerCase();
+    const senha = f.senha.value;
+
+    if (!isValidEmail(email)) return toast('Informe um Gmail válido para o aluno.');
+    if (senha.length < 6) return toast('A senha do aluno deve ter no mínimo 6 caracteres.');
+
+    try {
+      await adminCreateNewAccount({
+        email,
+        password: senha,
+        nome,
+        role: 'user',
+        trainerId: currentUserId,
+      });
+      f.reset();
+      render();
+      toast(`Aluno ${nome} registrado e vinculado a você`);
+    } catch (err) {
+      toast('Erro ao registrar aluno: ' + (err.message || 'verifique os dados'));
     }
   },
 
@@ -2461,24 +2604,6 @@ const FORMS = {
     }
   },
 
-  cloud: async f => {
-    const url = f.supabase_url.value.trim();
-    const anonKey = f.supabase_anon_key.value.trim();
-    if (!url || !anonKey || !/^https?:\/\//i.test(url)) {
-      $('#cloud-dialog-msg').textContent = 'Informe uma SUPABASE_URL válida (https://...) e a SUPABASE_ANON_KEY.';
-      return;
-    }
-    window.PulsoSupabase.saveCredentials(url, anonKey);
-    const ok = await initSupabase();
-    if (ok) {
-      $('#cloud-dialog').close();
-      if (currentUserEmail) await syncProfileToSupabase();
-      toast('Conectado ao Supabase com sucesso');
-    } else {
-      $('#cloud-dialog-msg').textContent = 'Não foi possível inicializar o cliente Supabase.';
-    }
-  },
-
   meal: async f => {
     const before = score().total;
     const item = {
@@ -2561,6 +2686,7 @@ const FORMS = {
   },
 
   workout: async f => {
+    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode criar ou editar planos de treino.');
     const exercicios = $$('.ex-row', f).map(r => ({
       nome: r.querySelector('[name="ex-nome"]').value.trim(),
       series: Math.max(1, +r.querySelector('[name="ex-series"]').value || 1),
@@ -2569,8 +2695,10 @@ const FORMS = {
     })).filter(e => e.nome);
 
     const targetUserId = f.target_user_id.value || currentUserId;
+    const isForStudent = Boolean(targetUserId && String(targetUserId) !== String(currentUserId));
     const data = { nome: f.nome.value.trim(), foco: f.foco.value.trim(), exercicios };
-    const existing = S.workouts.find(x => String(x.id) === String(f.wid.value));
+    const targetList = isForStudent ? (studentWorkoutsMap[String(targetUserId)] ||= []) : S.workouts;
+    const existing = targetList.find(x => String(x.id) === String(f.wid.value));
 
     if (sb && targetUserId) {
       try {
@@ -2590,10 +2718,10 @@ const FORMS = {
         } else {
           const { data: wRow } = await sb.from('workouts').insert({
             user_id: targetUserId,
-            trainer_id: targetUserId !== currentUserId ? currentUserId : null,
+            trainer_id: isForStudent ? currentUserId : null,
             nome: data.nome,
             foco: data.foco,
-            ordem: S.workouts.length + 1,
+            ordem: targetList.length + 1,
           }).select().single();
           if (wRow) {
             data.id = wRow.id;
@@ -2612,9 +2740,21 @@ const FORMS = {
       } catch (e) { /* salva local */ }
     }
 
-    if (targetUserId && targetUserId !== currentUserId) {
+    if (isForStudent) {
+      if (existing) {
+        Object.assign(existing, data);
+      } else {
+        targetList.push({ id: data.id || uid(), user_id: targetUserId, trainer_id: currentUserId, ...data });
+      }
+      const stProfile = allProfilesList.find(u => String(u.id) === String(targetUserId));
+      if (stProfile?.email) {
+        const localSt = loadUserState(stProfile.email);
+        localSt.workouts = targetList;
+        localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
+      }
       $('#workout-dialog').close();
-      toast('Ficha prescrita e salva para o aluno');
+      render();
+      toast(existing ? 'Plano de treino do aluno atualizado' : 'Novo plano de treino adicionado ao aluno');
       return;
     }
 

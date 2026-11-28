@@ -124,6 +124,7 @@ declare
   v_sexo text := coalesce(new.raw_user_meta_data->>'sexo', 'm');
   v_objetivo text := coalesce(new.raw_user_meta_data->>'objetivo', 'manter');
   v_role text := coalesce(new.raw_user_meta_data->>'role', 'user');
+  v_trainer_id uuid := nullif(new.raw_user_meta_data->>'trainer_id', '')::uuid;
   v_meta_agua integer := round((v_peso * 35) / 50.0) * 50;
   v_w_a uuid;
   v_w_b uuid;
@@ -134,13 +135,14 @@ begin
   end if;
 
   insert into public.profiles (
-    id, email, nome, role, sexo, nascimento, idade, altura, altura_m, peso,
+    id, email, nome, role, trainer_id, sexo, nascimento, idade, altura, altura_m, peso,
     atividade, objetivo, meta_agua, configurado
   ) values (
     new.id,
     new.email,
     coalesce(new.raw_user_meta_data->>'nome', split_part(new.email, '@', 1)),
     v_role,
+    v_trainer_id,
     v_sexo,
     coalesce(new.raw_user_meta_data->'nascimento', '{"dia": 1, "mes": 1, "ano": 2000}'::jsonb),
     v_idade,
@@ -372,14 +374,16 @@ for select to authenticated
 using (
   id = auth.uid()
   or public.is_admin()
-  or (public.get_my_role() = 'trainer' and (trainer_id = auth.uid() or role = 'user'))
+  or (public.get_my_role() = 'trainer' and trainer_id = auth.uid())
 );
 
 drop policy if exists "profiles_insert_policy" on public.profiles;
 create policy "profiles_insert_policy" on public.profiles
 for insert to authenticated
 with check (
-  id = auth.uid() or public.is_admin()
+  id = auth.uid()
+  or public.is_admin()
+  or (public.get_my_role() = 'trainer' and trainer_id = auth.uid() and role = 'user')
 );
 
 drop policy if exists "profiles_update_policy" on public.profiles;
@@ -388,12 +392,12 @@ for update to authenticated
 using (
   id = auth.uid()
   or public.is_admin()
-  or (public.get_my_role() = 'trainer' and (trainer_id = auth.uid() or trainer_id is null))
+  or (public.get_my_role() = 'trainer' and trainer_id = auth.uid())
 )
 with check (
   id = auth.uid()
   or public.is_admin()
-  or (public.get_my_role() = 'trainer' and (trainer_id = auth.uid() or trainer_id is null))
+  or (public.get_my_role() = 'trainer' and trainer_id = auth.uid())
 );
 
 drop policy if exists "profiles_delete_policy" on public.profiles;
@@ -425,27 +429,41 @@ for all to authenticated
 using (public.is_admin())
 with check (public.is_admin());
 
--- ---------------- WORKOUTS ----------------
+-- ---------------- WORKOUTS (Aluno apenas visualiza; Personal/Admin criam, editam e excluem) ----------------
 drop policy if exists "workouts_access_policy" on public.workouts;
-create policy "workouts_access_policy" on public.workouts
-for all to authenticated
+drop policy if exists "workouts_select_policy" on public.workouts;
+create policy "workouts_select_policy" on public.workouts
+for select to authenticated
 using (
-  user_id = auth.uid()
-  or trainer_id = auth.uid()
-  or public.is_trainer_of(user_id)
-  or public.is_admin()
-)
-with check (
   user_id = auth.uid()
   or trainer_id = auth.uid()
   or public.is_trainer_of(user_id)
   or public.is_admin()
 );
 
--- ---------------- WORKOUT_EXERCISES ----------------
-drop policy if exists "workout_exercises_access_policy" on public.workout_exercises;
-create policy "workout_exercises_access_policy" on public.workout_exercises
+drop policy if exists "workouts_write_policy" on public.workouts;
+create policy "workouts_write_policy" on public.workouts
 for all to authenticated
+using (
+  public.is_admin()
+  or (
+    public.get_my_role() = 'trainer'
+    and (user_id = auth.uid() or trainer_id = auth.uid() or public.is_trainer_of(user_id))
+  )
+)
+with check (
+  public.is_admin()
+  or (
+    public.get_my_role() = 'trainer'
+    and (user_id = auth.uid() or trainer_id = auth.uid() or public.is_trainer_of(user_id))
+  )
+);
+
+-- ---------------- WORKOUT_EXERCISES (Aluno apenas visualiza; Personal/Admin criam, editam e excluem) ----------------
+drop policy if exists "workout_exercises_access_policy" on public.workout_exercises;
+drop policy if exists "workout_exercises_select_policy" on public.workout_exercises;
+create policy "workout_exercises_select_policy" on public.workout_exercises
+for select to authenticated
 using (
   exists (
     select 1 from public.workouts w
@@ -457,16 +475,34 @@ using (
         or public.is_admin()
       )
   )
+);
+
+drop policy if exists "workout_exercises_write_policy" on public.workout_exercises;
+create policy "workout_exercises_write_policy" on public.workout_exercises
+for all to authenticated
+using (
+  exists (
+    select 1 from public.workouts w
+    where w.id = workout_exercises.workout_id
+      and (
+        public.is_admin()
+        or (
+          public.get_my_role() = 'trainer'
+          and (w.user_id = auth.uid() or w.trainer_id = auth.uid() or public.is_trainer_of(w.user_id))
+        )
+      )
+  )
 )
 with check (
   exists (
     select 1 from public.workouts w
     where w.id = workout_exercises.workout_id
       and (
-        w.user_id = auth.uid()
-        or w.trainer_id = auth.uid()
-        or public.is_trainer_of(w.user_id)
-        or public.is_admin()
+        public.is_admin()
+        or (
+          public.get_my_role() = 'trainer'
+          and (w.user_id = auth.uid() or w.trainer_id = auth.uid() or public.is_trainer_of(w.user_id))
+        )
       )
   )
 );
