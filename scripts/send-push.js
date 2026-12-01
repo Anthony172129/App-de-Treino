@@ -26,7 +26,7 @@ const SUPABASE_KEY =
   process.env.VITE_SUPABASE_ANON_KEY ||
   'sb_publishable_6eo4lSgqSXX2qaEt9tpT_g_ZunKz8x1';
 
-const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || 'BNsRjJvsT-9CCBTZSWEdQ6WgavTeJ8Efwz9vUt2F0Rqx0fPTNbfBsm5fVGmbooYKukQJmDot6jUmWoSkwp08lYw';
+const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || 'BEmI96gfPYNcIpSLzN8IcN3H9wboiPLorx2JobpFh4XSZWpH-LmLV3RuiLTwg7KulkAfgbWr5G6pDMtEppZIER8';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY;
 const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:anthonysantoslima788@gmail.com';
 const FORCE_TEST = process.env.FORCE_TEST === 'true';

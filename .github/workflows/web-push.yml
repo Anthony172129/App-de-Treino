@@ -36,7 +36,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          VAPID_PUBLIC_KEY: 'BNsRjJvsT-9CCBTZSWEdQ6WgavTeJ8Efwz9vUt2F0Rqx0fPTNbfBsm5fVGmbooYKukQJmDot6jUmWoSkwp08lYw'
+          VAPID_PUBLIC_KEY: 'BEmI96gfPYNcIpSLzN8IcN3H9wboiPLorx2JobpFh4XSZWpH-LmLV3RuiLTwg7KulkAfgbWr5G6pDMtEppZIER8'
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           FORCE_TEST: ${{ github.event.inputs.force_test || 'false' }}
         run: node scripts/send-push.js

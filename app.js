@@ -1187,7 +1187,7 @@ function bmiClass(v) {
 }
 
 /* ---------- Sistema de Web Push Notifications Reais (Service Worker + VAPID + Agendamento Backend) ---------- */
-const DEFAULT_VAPID_PUBLIC_KEY = 'BNsRjJvsT-9CCBTZSWEdQ6WgavTeJ8Efwz9vUt2F0Rqx0fPTNbfBsm5fVGmbooYKukQJmDot6jUmWoSkwp08lYw';
+const DEFAULT_VAPID_PUBLIC_KEY = 'BEmI96gfPYNcIpSLzN8IcN3H9wboiPLorx2JobpFh4XSZWpH-LmLV3RuiLTwg7KulkAfgbWr5G6pDMtEppZIER8';
 
 function getVapidPublicKey() {
   const fromEnv = typeof resolveEnvVar === 'function'
@@ -1393,11 +1393,20 @@ async function subscribeUserToWebPush() {
   if (!reg || !('pushManager' in reg)) return null;
 
   try {
+    const targetKey = urlBase64ToUint8Array(getVapidPublicKey());
     let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options?.applicationServerKey) {
+      const existingKey = new Uint8Array(sub.options.applicationServerKey);
+      const sameKey = existingKey.length === targetKey.length && existingKey.every((b, i) => b === targetKey[i]);
+      if (!sameKey) {
+        try { await sub.unsubscribe(); } catch (e) { /* ignora */ }
+        sub = null;
+      }
+    }
     if (!sub) {
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+        applicationServerKey: targetKey,
       });
     }
     const subJson = sub.toJSON();
