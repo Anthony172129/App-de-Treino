@@ -41,6 +41,7 @@ const DEFAULT_STATE = {
     id: null,
     nome: '',
     email: '',
+    avatarUrl: '',
     role: 'user', // 'admin' | 'trainer' | 'user'
     trainer_id: null,
     nascimento: { dia: 1, mes: 1, ano: 2000 },
@@ -57,11 +58,16 @@ const DEFAULT_STATE = {
   },
   notifications: {
     enabled: true,
+    waterEnabled: true,
     waterIntervalMin: 90,
-    mealHours: [8, 12, 16, 20],
     lastWaterRemindAt: 0,
     nextWaterRemindAt: 0,
-    lastMealRemindHour: -1,
+    mealEnabled: true,
+    mealTimes: ['08:00', '12:00', '16:00', '20:00'],
+    lastMealAlarmKey: '',
+    workoutEnabled: true,
+    workoutTime: '18:00',
+    lastWorkoutAlarmKey: '',
     lastMissedPromptAt: 0,
   },
   lastWorkoutAt: 0,
@@ -97,10 +103,10 @@ const DAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const TITLES = {
   inicio: 'Metas do dia',
   treinos: 'Meus treinos',
-  calorias: 'Calorias',
-  agua: 'Água',
+  nutricao: 'Nutrição & Hidratação',
   medidas: 'Medidas do corpo',
   alunos: 'Meus Alunos (Personal Trainer)',
+  configuracoes: 'Configurações',
 };
 const ADMIN_TITLES = {
   users: 'Gestão de Usuários & Roles (RBAC)',
@@ -122,6 +128,7 @@ const fmt = n => Math.round(n).toLocaleString('pt-BR');
 const clamp01 = n => Math.max(0, Math.min(1, n));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const timeNow = () => new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const hhmmNow = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const EMPTY_DAY = () => ({ water: [], meals: [], sessions: [] });
 const isValidEmail = email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
 
@@ -139,11 +146,15 @@ const ICON = {
   alert: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>',
   clock: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 11h4v2h-6V7h2z"/></svg>',
   users: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>',
+  user: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>',
   sparkle: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>',
   db: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 3C7.58 3 4 4.79 4 7v10c0 2.21 3.58 4 8 4s8-1.79 8-4V7c0-2.21-3.58-4-8-4zm0 2c3.87 0 6 1.5 6 2s-2.13 2-6 2-6-1.5-6-2 2.13-2 6-2zm6 12c0 .5-2.13 2-6 2s-6-1.5-6-2v-2.23c1.61.78 3.72 1.23 6 1.23s4.39-.45 6-1.23V17zm0-5c0 .5-2.13 2-6 2s-6-1.5-6-2V9.77C7.61 10.55 9.72 11 12 11s4.39-.45 6-1.23V12z"/></svg>',
   refresh: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>',
   plus: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>',
   dropInline: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 2s7 7.5 7 13a7 7 0 0 1-14 0c0-5.5 7-13 7-13z"/></svg>',
+  fireInline: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-4-1-6 1-9z"/></svg>',
+  dumbbellInline: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg>',
+  logout: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>',
 };
 
 /* ---------- Cálculo de Idade por Dia, Mês e Ano ---------- */
@@ -182,6 +193,17 @@ let selectedStudentId = null;
 let currentArea = 'app';
 let route = 'inicio';
 let adminRoute = 'users';
+let adminPreviewRole = 'user'; // 'user' | 'trainer' — ponto de vista selecionado pelo Admin no /app
+let settingsTab = 'lembretes'; // 'lembretes' | 'conta'
+let nutriTab = 'tudo';         // 'tudo' | 'agua' | 'calorias'
+
+// Retorna o papel efetivo no /app (permite ao Admin simular visão de Aluno ou de Personal Trainer)
+function getEffectiveRole() {
+  if (S.profile.role === 'admin' && currentArea === 'app') {
+    return adminPreviewRole === 'trainer' ? 'trainer' : 'user';
+  }
+  return S.profile.role || 'user';
+}
 
 function loadAccounts() {
   try { return JSON.parse(localStorage.getItem(ACCOUNTS_KEY)) || {}; }
@@ -414,7 +436,7 @@ async function syncProfileToSupabase() {
       training_days: S.trainingDays || [1, 2, 3, 4, 5, 6],
       last_workout_at: Number(S.lastWorkoutAt) || 0,
       missed_reasons: S.missedReasons || [],
-      notifications: S.notifications || {},
+      notifications: { ...(S.notifications || {}), avatarUrl: p.avatarUrl || '' },
       configurado: Boolean(p.configurado),
     });
   } catch (err) {
@@ -461,6 +483,7 @@ async function fetchUserDataFromSupabase(userId, email) {
         email: pf.email || email,
         role: pf.role || 'user',
         trainer_id: pf.trainer_id || null,
+        avatarUrl: pf.notifications?.avatarUrl || '',
         nascimento: pf.nascimento || { dia: 1, mes: 1, ano: 2000 },
         sexo: pf.sexo || 'm',
         idade: Number(pf.idade) || 25,
@@ -756,7 +779,7 @@ async function scheduleExactWaterTimer(resetCycle = false) {
   const intervalMs = getWaterIntervalMs();
   const now = Date.now();
 
-  if (!S.notifications?.enabled || drank >= goal) {
+  if (!S.notifications?.enabled || S.notifications.waterEnabled === false || drank >= goal) {
     const reg = swRegistration || (await registerServiceWorker());
     reg?.active?.postMessage({ type: 'CANCEL_WATER_TIMER' });
     return;
@@ -780,7 +803,7 @@ async function scheduleExactWaterTimer(resetCycle = false) {
     title: `O timer de água fechou, ${nome}`,
     body: `Hora de beber água. Você bebeu ${fmt(drank)} ml de ${fmt(goal)} ml hoje (faltam ${fmt(falta)} ml). Beba 250 ml agora.`,
     tag: 'pulso-water-timer',
-    url: './index.html#/app/agua',
+    url: './index.html#/app/nutricao',
   };
 
   try {
@@ -797,7 +820,7 @@ async function scheduleExactWaterTimer(resetCycle = false) {
 }
 
 function onWaterTimerClosed() {
-  if (!currentUserEmail || !S.notifications?.enabled) return;
+  if (!currentUserEmail || !S.notifications?.enabled || S.notifications.waterEnabled === false) return;
   const k = dkey();
   const drank = waterOf(k);
   const goal = waterGoal(k);
@@ -813,7 +836,7 @@ function onWaterTimerClosed() {
       `O timer de água fechou, ${nome}`,
       `Hora de beber água. Você bebeu ${fmt(drank)} ml de ${fmt(goal)} ml hoje (faltam ${fmt(falta)} ml). Beba 250 ml agora.`,
       'pulso-water-timer',
-      './index.html#/app/agua'
+      './index.html#/app/nutricao'
     );
   }
   S.notifications.lastWaterRemindAt = now;
@@ -853,7 +876,7 @@ async function subscribeUserToWebPush() {
     S.notifications.pushSubscription = subJson;
     S.notifications.pushSubscribedAt = Date.now();
     S.notifications.timezoneOffset = new Date().getTimezoneOffset();
-    if (!S.notifications.nextWaterRemindAt || S.notifications.nextWaterRemindAt <= Date.now()) {
+    if (S.notifications.waterEnabled !== false && (!S.notifications.nextWaterRemindAt || S.notifications.nextWaterRemindAt <= Date.now())) {
       S.notifications.lastWaterRemindAt = Date.now();
       S.notifications.nextWaterRemindAt = Date.now() + getWaterIntervalMs();
     }
@@ -899,12 +922,12 @@ async function requestNotificationPermission() {
     await sendBrowserNotification(
       'Pulso · Web Push Ativado',
       sub
-        ? `Timer de água iniciado (${S.notifications.waterIntervalMin || 90} min). Você será notificado na barra do celular quando o timer fechar.`
+        ? 'Seus lembretes ativos serão enviados diretamente na barra de notificações do celular.'
         : 'Notificações do sistema ativadas na barra do dispositivo.',
       'pulso-welcome'
     );
     render();
-    toast(sub ? 'Web Push (VAPID) e Timer de Água salvos no Supabase' : 'Notificações ativadas');
+    toast(sub ? 'Web Push (VAPID) conectado e salvo no Supabase' : 'Notificações ativadas');
   } else {
     save();
     render();
@@ -922,38 +945,28 @@ function getLastWorkoutTimestamp() {
   return d.getTime();
 }
 
-// Verifica pendências de Água e Alimentação para destacar apenas com um pontinho (.nav-dot) nos botões das abas
+// Destaca apenas com um pontinho (.nav-dot) nos botões das abas Nutrição e Treinos
 function updateNavigationDots() {
   if (!currentUserEmail) return;
   const k = dkey();
   const now = new Date();
-  const hour = now.getHours();
+  const notif = S.notifications || {};
 
-  // 1. Pendência de Água: se noch não bateu a meta de água do dia
-  const waterPending = waterOf(k) < waterGoal(k);
-  const dotAgua = $('#dot-agua');
-  if (dotAgua) dotAgua.style.display = waterPending ? 'inline-block' : 'none';
-
-  // 2. Pendência de Alimentação: se ainda não registrou a refeição esperada para a faixa de horário ou está abaixo da meta calórica
+  const waterPending = notif.waterEnabled !== false && waterOf(k) < waterGoal(k);
   const meals = peek(k).meals;
-  let foodPending = meals.length === 0 || kcalIn(k) < kcalGoal() * 0.9;
-  if (hour >= 8 && hour < 12 && !meals.length) foodPending = true;
-  else if (hour >= 12 && hour < 16 && !meals.some(m => m.tipo === 'Almoço')) foodPending = true;
-  else if (hour >= 16 && hour < 19 && meals.length < 2) foodPending = true;
-  else if (hour >= 19 && !meals.some(m => m.tipo === 'Jantar')) foodPending = true;
+  const foodPending = notif.mealEnabled !== false && (meals.length === 0 || kcalIn(k) < kcalGoal() * 0.9);
 
-  const dotCalorias = $('#dot-calorias');
-  if (dotCalorias) dotCalorias.style.display = foodPending ? 'inline-block' : 'none';
+  const dotNutricao = $('#dot-nutricao');
+  if (dotNutricao) dotNutricao.style.display = (waterPending || foodPending) ? 'inline-block' : 'none';
 
-  // 3. Pendência de Treino: se hoje é dia de treino e ainda não treinou
-  const trainPending = isTrainingDay(now) && !trained(k);
+  const trainPending = notif.workoutEnabled !== false && isTrainingDay(now) && !trained(k);
   const dotTreinos = $('#dot-treinos');
   if (dotTreinos) dotTreinos.style.display = trainPending ? 'inline-block' : 'none';
 }
 
-// Na visão geral, exibe apenas o alerta crítico de 24h sem treino (Água e Alimentação vão apenas para a barra de notificações do celular + pontinho no botão da aba)
+// Na visão geral, exibe apenas o alerta crítico de 24h sem treino (se lembrete de treino estiver ativo)
 function getActiveReminders() {
-  if (!currentUserEmail) return [];
+  if (!currentUserEmail || S.notifications?.workoutEnabled === false) return [];
   const k = dkey();
   const now = new Date();
   const alerts = [];
@@ -982,32 +995,14 @@ function checkPeriodicNotifications() {
   if (!currentUserEmail || !S.notifications?.enabled) return;
   const now = Date.now();
   const k = dkey();
-  const hour = new Date().getHours();
+  const nowHHMM = hhmmNow();
+  const notif = S.notifications;
 
   updateNavigationDots();
 
-  const lastW = getLastWorkoutTimestamp();
-  const hoursSince = lastW ? (now - lastW) / 3600000 : 0;
-  const alreadyJustifiedToday = (S.missedReasons || []).some(r => r.data === k);
-  if (lastW > 0 && hoursSince >= 24 && !trained(k) && isTrainingDay(new Date()) && !alreadyJustifiedToday) {
-    if (now - (S.notifications.lastMissedPromptAt || 0) > 4 * 3600000) {
-      S.notifications.lastMissedPromptAt = now;
-      save();
-      sendBrowserNotification(
-        'Faz 24h desde o seu último treino',
-        'Você ainda não registrou seu treino de hoje. Por que você faltou?',
-        'pulso-missed-24h'
-      );
-      const dlg = $('#missed-workout-dialog');
-      if (dlg && !dlg.open) {
-        $('#missed-workout-sub').textContent = `Já se passaram ${Math.floor(hoursSince)} horas desde o seu último treino. Conta pra gente o que houve ou inicie seu treino agora.`;
-        dlg.showModal();
-      }
-    }
-  }
-
-  if (waterOf(k) < waterGoal(k)) {
-    const dueAt = Number(S.notifications.nextWaterRemindAt) || 0;
+  // 1. Lembrete de Hidratação (Timer por intervalo em minutos escrito pelo usuário)
+  if (notif.waterEnabled !== false && waterOf(k) < waterGoal(k)) {
+    const dueAt = Number(notif.nextWaterRemindAt) || 0;
     if (!dueAt) {
       scheduleExactWaterTimer(true);
     } else if (now >= dueAt) {
@@ -1015,15 +1010,57 @@ function checkPeriodicNotifications() {
     }
   }
 
-  if ([8, 12, 16, 20].includes(hour) && S.notifications.lastMealRemindHour !== hour) {
-    S.notifications.lastMealRemindHour = hour;
-    save();
-    sendBrowserNotification(
-      'Hora de se alimentar',
-      'Não esqueça de fazer sua refeição e registrar as calorias no Pulso.',
-      'pulso-meal',
-      './index.html#/app/calorias'
-    );
+  // 2. Lembrete de Alimentação / Calorias (Despertador nos horários cadastrados)
+  if (notif.mealEnabled !== false) {
+    const mealTimes = Array.isArray(notif.mealTimes) ? notif.mealTimes : ['08:00', '12:00', '16:00', '20:00'];
+    const alarmKey = `${k}-${nowHHMM}`;
+    if (mealTimes.includes(nowHHMM) && notif.lastMealAlarmKey !== alarmKey) {
+      notif.lastMealAlarmKey = alarmKey;
+      save();
+      sendBrowserNotification(
+        `Hora de se alimentar (${nowHHMM})`,
+        `Registre sua refeição na aba Nutrição (${fmt(kcalIn(k))} de ${fmt(kcalGoal())} kcal hoje).`,
+        'pulso-meal-alarm',
+        './index.html#/app/nutricao'
+      );
+    }
+  }
+
+  // 3. Lembrete de Treino (Despertador na hora cadastrada + cobrança de 24h)
+  if (notif.workoutEnabled !== false) {
+    const workoutTime = notif.workoutTime || '18:00';
+    const wAlarmKey = `${k}-${workoutTime}`;
+    if (isTrainingDay(new Date()) && !trained(k) && nowHHMM === workoutTime && notif.lastWorkoutAlarmKey !== wAlarmKey) {
+      notif.lastWorkoutAlarmKey = wAlarmKey;
+      save();
+      sendBrowserNotification(
+        `Hora do treino (${workoutTime})`,
+        'Chegou o horário programado do seu treino. Abra o Pulso para registrar suas séries.',
+        'pulso-workout-alarm',
+        './index.html#/app/treinos'
+      );
+    }
+
+    const lastW = getLastWorkoutTimestamp();
+    const hoursSince = lastW ? (now - lastW) / 3600000 : 0;
+    const alreadyJustifiedToday = (S.missedReasons || []).some(r => r.data === k);
+    if (lastW > 0 && hoursSince >= 24 && !trained(k) && isTrainingDay(new Date()) && !alreadyJustifiedToday) {
+      if (now - (notif.lastMissedPromptAt || 0) > 4 * 3600000) {
+        notif.lastMissedPromptAt = now;
+        save();
+        sendBrowserNotification(
+          'Faz 24h desde o seu último treino',
+          'Você ainda não registrou seu treino de hoje. Por que você faltou?',
+          'pulso-missed-24h',
+          './index.html#/app/treinos'
+        );
+        const dlg = $('#missed-workout-dialog');
+        if (dlg && !dlg.open) {
+          $('#missed-workout-sub').textContent = `Já se passaram ${Math.floor(hoursSince)} horas desde o seu último treino. Conta pra gente o que houve ou inicie seu treino agora.`;
+          dlg.showModal();
+        }
+      }
+    }
   }
 }
 
@@ -1358,11 +1395,11 @@ function renderAlunos() {
   </div>`;
 }
 
-/* ---------- Tela: Metas (início) ---------- */
+/* ---------- Tela: Metas (início — com Calendário de Treinos integrado) ---------- */
 function renderInicio() {
   const k = dkey(), sc = score(k), st = streak();
   const total = totalPoints(), level = Math.floor(total / 500) + 1, inLevel = total % 500;
-  const notifPerm = ('Notification' in window) ? Notification.permission : 'unsupported';
+  const now = new Date();
 
   const goals = [
     { icon: ICON.dumbbell, cls: 'lime', color: 'var(--lime)', title: 'Treino',
@@ -1377,11 +1414,22 @@ function renderInicio() {
 
   let week = '';
   for (let i = 6; i >= 0; i--) {
-    const d = addDays(new Date(), -i), kk = dkey(d), has = !!S.log[kk];
+    const d = addDays(now, -i), kk = dkey(d), has = !!S.log[kk];
     const t = has ? score(kk).total : 0;
     week += `<div class="week-col"><b>${has ? t : ''}</b>
       <div class="week-bar ${has && t ? 'has' : ''} ${i === 0 ? 'today' : ''}" style="height:${Math.max(4, t)}%"></div>
       <span>${DAYS_SHORT[d.getDay()]}</span></div>`;
+  }
+
+  // Calendário de Treinos (movido da aba Treinos para Metas)
+  const start = addDays(now, -now.getDay() - 28);
+  const firstUse = Object.keys(S.log).sort()[0] || k;
+  let heat = DAYS_SHORT.map(d => `<div class="heat-h">${d[0]}</div>`).join('');
+  for (let i = 0; i < 35; i++) {
+    const d = addDays(start, i), kk = dkey(d);
+    const future = d > now && kk !== k;
+    let cls = future ? 'future' : trained(kk) ? 'done' : !isTrainingDay(d) ? 'rest' : kk === k || kk < firstUse ? '' : 'miss';
+    heat += `<div class="heat-d ${cls} ${kk === k ? 'today' : ''}" title="${d.toLocaleDateString('pt-BR')}">${d.getDate()}</div>`;
   }
 
   return `${setupBanner()}
@@ -1409,38 +1457,25 @@ function renderInicio() {
       <div class="week">${week}</div>
     </div>
   </div>
-  <div class="card">
-    <div class="card-head">
-      <div>
-        <h2>${ICON.bell} Lembretes & Timer de Água (Web Push)</h2>
-        <p class="sub" style="margin-bottom:6px">As notificações de água e alimentação são enviadas diretamente para a barra de notificações do seu celular e sinalizadas com um ponto nos botões das abas.</p>
+  <div class="grid-2">
+    <div class="card">
+      <div class="streak">
+        <div class="flame ${st ? 'on' : ''}">${ICON.fire}</div>
+        <div><div class="num">${st} ${st === 1 ? 'dia' : 'dias'}</div>
+          <div class="txt">de treino seguidos sem falta · recorde: ${Math.max(S.bestStreak || 0, st)}</div></div>
       </div>
-      <button class="btn ${notifPerm === 'granted' ? 'ghost' : 'primary'} small" data-action="enable-notifications">
-        ${notifPerm === 'granted' ? `${ICON.check}<span>Notificações Ativas (Testar)</span>` : `${ICON.bell}<span>Ativar notificações no celular</span>`}
-      </button>
+      <div class="heat">${heat}</div>
+      <div class="legend"><span><i style="background:var(--lime)"></i>Treinou</span><span><i style="background:hsl(356 80% 64% / .3)"></i>Faltou</span><span><i style="box-shadow:inset 0 0 0 1px var(--line)"></i>Descanso</span></div>
     </div>
-    <form class="form" data-form="notif-settings" style="margin-top:8px">
-      <div class="row-2">
-        <label class="field">
-          <span>Timer de água (disparar push a cada):</span>
-          <select name="waterIntervalMin">
-            ${[[1, '1 minuto (Teste rápido)'], [15, '15 minutos (Durante treino)'], [30, '30 minutos'], [45, '45 minutos'], [60, '60 minutos (1h)'], [90, '90 minutos (1h30)'], [120, '120 minutos (2h)']].map(([v, l]) => `<option value="${v}" ${+S.notifications.waterIntervalMin === v ? 'selected' : ''}>${l}</option>`).join('')}
-          </select>
-        </label>
-        <label class="field">
-          <span>Próximo disparo de água em:</span>
-          <input id="water-timer-countdown" value="${waterOf(k) >= waterGoal(k) ? 'Meta de água concluída hoje' : formatWaterCountdown((S.notifications.nextWaterRemindAt || (Date.now() + getWaterIntervalMs())) - Date.now())}" disabled />
-        </label>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="submit" class="btn water small">${ICON.clock}<span>Salvar e reiniciar timer de água</span></button>
-        <button type="button" class="btn ghost small" data-action="open-missed-dialog">Simular cobrança de 24h sem treino</button>
-      </div>
-    </form>
+    <div class="card" style="align-content:start">
+      <h2>Dias de treino na semana</h2>
+      <p class="sub">Os dias desmarcados são descanso: não quebram sua sequência e garantem os pontos de treino.</p>
+      <div class="chips">${DAYS_SHORT.map((d, i) => `<button class="chip ${S.trainingDays.includes(i) ? 'on' : ''}" data-action="toggle-day" data-id="${i}" id="day-${i}">${d}</button>`).join('')}</div>
+    </div>
   </div>`;
 }
 
-/* ---------- Tela: Treinos (Com Formulário Série por Série) ---------- */
+/* ---------- Tela: Treinos (Com Formulário Série por Série — Calendário movido para Metas) ---------- */
 function startWorkoutExecution(workoutId) {
   const w = S.workouts.find(x => String(x.id) === String(workoutId));
   if (!w) return;
@@ -1536,19 +1571,9 @@ function renderTreinos() {
     return renderExecutionView();
   }
 
-  const k = dkey(), st = streak(), sessions = peek(k).sessions;
-  const now = new Date();
-  const canManageWorkouts = S.profile.role === 'trainer' || S.profile.role === 'admin';
-
-  const start = addDays(now, -now.getDay() - 28);
-  const firstUse = Object.keys(S.log).sort()[0] || k;
-  let heat = DAYS_SHORT.map(d => `<div class="heat-h">${d[0]}</div>`).join('');
-  for (let i = 0; i < 35; i++) {
-    const d = addDays(start, i), kk = dkey(d);
-    const future = d > now && kk !== k;
-    let cls = future ? 'future' : trained(kk) ? 'done' : !isTrainingDay(d) ? 'rest' : kk === k || kk < firstUse ? '' : 'miss';
-    heat += `<div class="heat-d ${cls} ${kk === k ? 'today' : ''}" title="${d.toLocaleDateString('pt-BR')}">${d.getDate()}</div>`;
-  }
+  const k = dkey(), sessions = peek(k).sessions;
+  const effRole = getEffectiveRole();
+  const canManageWorkouts = effRole === 'trainer' || effRole === 'admin';
 
   return `
   <div class="card">
@@ -1582,104 +1607,32 @@ function renderTreinos() {
       </div>`).join('') : `<p class="empty">${canManageWorkouts ? 'Nenhum treino cadastrado. Toque em "Criar novo treino".' : 'Nenhum plano de treino prescrito pelo seu Personal Trainer ainda.'}</p>`}
   </div>
 
-  <div class="grid-2">
-    <div class="card">
-      <div class="streak">
-        <div class="flame ${st ? 'on' : ''}">${ICON.fire}</div>
-        <div><div class="num">${st} ${st === 1 ? 'dia' : 'dias'}</div>
-          <div class="txt">de treino seguidos sem falta · recorde: ${Math.max(S.bestStreak || 0, st)}</div></div>
-      </div>
-      <div class="heat">${heat}</div>
-      <div class="legend"><span><i style="background:var(--lime)"></i>Treinou</span><span><i style="background:hsl(356 80% 64% / .3)"></i>Faltou</span><span><i style="box-shadow:inset 0 0 0 1px var(--line)"></i>Descanso</span></div>
-    </div>
-
-    <div class="card">
-      <h2>Treinos concluídos hoje</h2>
-      <p class="sub">${sessions.length ? `${fmt(kcalOut(k))} kcal gastas hoje` : 'Nenhum treino finalizado hoje ainda.'}</p>
-      ${sessions.length ? `<ul class="list">${sessions.map(s => `
-        <li class="item">
-          <div>
-            <div class="t">${esc(s.nome)}</div>
-            <div class="m">${ACTIVITIES[s.tipo]?.nome || 'Treino'} · ${s.min} min · ${s.hora}</div>
-            ${s.detalhes?.length ? `<div class="m" style="margin-top:4px;color:var(--text)">${s.detalhes.map(d => `${esc(d.nome)}: ${d.series.map(sr => `${esc(sr.reps)}x${esc(sr.carga || '0')}kg`).join(', ')}`).join(' · ')}</div>` : ''}
-          </div>
-          <div class="val">${fmt(s.kcal)} kcal</div>
-          ${del('del-session', s.id)}
-        </li>`).join('')}</ul>` : '<p class="empty">Toque em "Abrir e treinar" em um dos seus treinos acima para preencher suas séries.</p>'}
-    </div>
-  </div>
-
   <div class="card">
-    <h2>Dias de treino na semana</h2><p class="sub">Os dias desmarcados são descanso: não quebram sua sequência e garantem os pontos de treino.</p>
-    <div class="chips">${DAYS_SHORT.map((d, i) => `<button class="chip ${S.trainingDays.includes(i) ? 'on' : ''}" data-action="toggle-day" data-id="${i}" id="day-${i}">${d}</button>`).join('')}</div>
-  </div>`;
-}
-
-/* ---------- Tela: Calorias ---------- */
-function renderCalorias() {
-  const k = dkey(), meals = peek(k).meals, goal = kcalGoal(), eaten = kcalIn(k), left = goal - eaten;
-  const prot = protIn(k), pg = proteinGoal();
-  const objetivo = { perder: 'perder peso (−500 kcal)', manter: 'manter o peso', ganhar: 'ganhar massa (+300 kcal)' }[P().objetivo];
-
-  const grouped = MEAL_TYPES.map(t => {
-    const items = meals.filter(m => m.tipo === t);
-    if (!items.length) return '';
-    return `<div class="group-title"><span>${t}</span><span>${fmt(sum(items, x => x.kcal))} kcal</span></div>
-      <ul class="list">${items.map(m => `<li class="item"><div><div class="t">${esc(m.nome)}</div><div class="m">${m.prot ? `${fmt(m.prot)} g proteína · ` : ''}${m.hora}</div></div><div class="val">${fmt(m.kcal)} kcal</div>${del('del-meal', m.id)}</li>`).join('')}</ul>`;
-  }).join('');
-
-  return `${setupBanner()}
-  <div class="grid-2">
-    <div class="card hero" style="grid-template-columns:auto minmax(0,1fr)">
-      <div class="ring-wrap">${ring(eaten / goal, 165, 14, eaten > goal * 1.1 ? 'var(--danger)' : 'var(--food)')}
-        <div class="ring-center"><div class="big" style="font-size:1.9rem">${fmt(Math.abs(left))}</div><div class="lbl">${left >= 0 ? 'kcal restantes' : 'kcal acima'}</div></div>
-      </div>
-      <div class="goals" style="display:grid;gap:10px">
-        ${stat('Consumido', fmt(eaten), 'kcal')}
-        ${stat('Meta diária', fmt(goal), 'kcal')}
-        <div class="stat"><div class="k">Proteína</div><div class="v">${fmt(prot)}<small>/ ${pg} g</small></div>${bar(prot / pg, 'var(--food)')}</div>
-      </div>
-    </div>
-    <div class="card">
-      <h2>Adicionar alimento</h2><p class="sub">Salvo automaticamente em <code>nutrition_logs</code> no Supabase.</p>
-      <form class="form" data-form="meal" id="meal-form">
-        <label class="field"><span>Refeição</span><select name="tipo" id="meal-tipo">${MEAL_TYPES.map(t => `<option ${t === defaultMeal() ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-        <label class="field"><span>Alimento</span><input name="nome" id="meal-nome" list="foods" required placeholder="Ex.: Frango grelhado (100g)" autocomplete="off" /></label>
-        <datalist id="foods">${FOODS.map(f => `<option value="${f[0]}">`).join('')}</datalist>
-        <div class="row-2">
-          <label class="field"><span>Calorias (kcal)</span><input name="kcal" id="meal-kcal" type="number" min="0" max="5000" required /></label>
-          <label class="field"><span>Proteína (g)</span><input name="prot" id="meal-prot" type="number" min="0" max="500" step="0.1" /></label>
+    <h2>Treinos concluídos hoje</h2>
+    <p class="sub">${sessions.length ? `${fmt(kcalOut(k))} kcal gastas hoje` : 'Nenhum treino finalizado hoje ainda.'}</p>
+    ${sessions.length ? `<ul class="list">${sessions.map(s => `
+      <li class="item">
+        <div>
+          <div class="t">${esc(s.nome)}</div>
+          <div class="m">${ACTIVITIES[s.tipo]?.nome || 'Treino'} · ${s.min} min · ${s.hora}</div>
+          ${s.detalhes?.length ? `<div class="m" style="margin-top:4px;color:var(--text)">${s.detalhes.map(d => `${esc(d.nome)}: ${d.series.map(sr => `${esc(sr.reps)}x${esc(sr.carga || '0')}kg`).join(', ')}`).join(' · ')}</div>` : ''}
         </div>
-        <button class="btn food" id="meal-save">Adicionar</button>
-      </form>
-    </div>
-  </div>
-
-  <div class="grid-2">
-    <div class="card">
-      <h2>Refeições de hoje</h2>
-      ${grouped || '<p class="empty">Nenhuma refeição registrada hoje.</p>'}
-    </div>
-    <div class="card">
-      <h2>Como sua meta é calculada</h2><p class="sub">Fórmula Mifflin-St Jeor com base nas suas medidas.</p>
-      <div class="grid-3" style="grid-template-columns:1fr 1fr">
-        ${stat('Metabolismo basal', fmt(bmr()), 'kcal')}
-        ${stat('Gasto diário', fmt(tdee()), 'kcal')}
-        ${stat('Gasto em treinos hoje', fmt(kcalOut(k)), 'kcal')}
-        ${stat('Saldo do dia', (eaten - tdee() - kcalOut(k) > 0 ? '+' : '') + fmt(eaten - tdee() - kcalOut(k)), 'kcal')}
-      </div>
-      <p class="note">Objetivo atual: ${objetivo}. Para ganhar os 30 pontos de alimentação, fique entre 90% e 110% da meta.</p>
-    </div>
+        <div class="val">${fmt(s.kcal)} kcal</div>
+        ${del('del-session', s.id)}
+      </li>`).join('')}</ul>` : '<p class="empty">Toque em "Abrir e treinar" em um dos seus treinos acima para preencher suas séries.</p>'}
   </div>`;
 }
+
+/* ---------- Tela Unificada: Nutrição & Hidratação (Água + Calorias) ---------- */
 function defaultMeal() {
   const h = new Date().getHours();
   return h < 10 ? 'Café da manhã' : h < 15 ? 'Almoço' : h < 19 ? 'Lanche' : h < 22 ? 'Jantar' : 'Ceia';
 }
 
-/* ---------- Tela: Água ---------- */
-function renderAgua() {
-  const k = dkey(), drank = waterOf(k), goal = waterGoal(k), pct = drank / goal, water = peek(k).water;
+function renderNutricao() {
+  const k = dkey();
+  // Dados de Hidratação
+  const drank = waterOf(k), wGoal = waterGoal(k), wPct = drank / wGoal, water = peek(k).water;
   const basal = basalWaterGoal();
   const trainedMinutes = sum(peek(k).sessions, s => s.min || 60);
   const estSweat60 = workoutSweatWaterMl(60, 5);
@@ -1687,21 +1640,36 @@ function renderAgua() {
   const drankInWorkout = workoutWaterOf(k);
   const sip15 = Math.round(estSweat60 / 4);
 
-  let week = '';
+  let waterWeek = '';
   for (let i = 6; i >= 0; i--) {
     const d = addDays(new Date(), -i), kk = dkey(d), v = waterOf(kk), g = waterGoal(kk);
-    week += `<div class="week-col"><b>${v ? (v / 1000).toFixed(1) + 'L' : ''}</b>
+    waterWeek += `<div class="week-col"><b>${v ? (v / 1000).toFixed(1) + 'L' : ''}</b>
       <div class="week-bar ${i === 0 ? 'today' : ''}" style="height:${Math.max(4, clamp01(v / g) * 100)}%;${v ? 'background:linear-gradient(180deg,var(--water),hsl(206 85% 40%))' : ''}"></div>
       <span>${DAYS_SHORT[d.getDay()]}</span></div>`;
   }
 
-  return `${setupBanner()}
+  // Dados de Calorias / Alimentação
+  const meals = peek(k).meals, cGoal = kcalGoal(), eaten = kcalIn(k), left = cGoal - eaten;
+  const prot = protIn(k), pg = proteinGoal();
+  const objetivo = { perder: 'perder peso (−500 kcal)', manter: 'manter o peso', ganhar: 'ganhar massa (+300 kcal)' }[P().objetivo];
+
+  const groupedMeals = MEAL_TYPES.map(t => {
+    const items = meals.filter(m => m.tipo === t);
+    if (!items.length) return '';
+    return `<div class="group-title"><span>${t}</span><span>${fmt(sum(items, x => x.kcal))} kcal</span></div>
+      <ul class="list">${items.map(m => `<li class="item"><div><div class="t">${esc(m.nome)}</div><div class="m">${m.prot ? `${fmt(m.prot)} g proteína · ` : ''}${m.hora}</div></div><div class="val">${fmt(m.kcal)} kcal</div>${del('del-meal', m.id)}</li>`).join('')}</ul>`;
+  }).join('');
+
+  const showWater = nutriTab === 'tudo' || nutriTab === 'agua';
+  const showFood = nutriTab === 'tudo' || nutriTab === 'calorias';
+
+  const waterSection = `
   <div class="card water-hero">
-    <div class="glass"><div class="glass-fill" style="height:${clamp01(pct) * 100}%"></div><div class="glass-label">${Math.round(pct * 100)}%</div></div>
+    <div class="glass"><div class="glass-fill" style="height:${clamp01(wPct) * 100}%"></div><div class="glass-label">${Math.round(wPct * 100)}%</div></div>
     <div>
-      <p class="eyebrow">Bebido hoje (Dia + Treino · <code>hydration_logs</code>)</p>
-      <div class="water-num">${fmt(drank)} <small>/ ${fmt(goal)} ml</small></div>
-      <p class="note">${drank >= goal ? 'Meta de água batida. 30 pontos garantidos.' : `Faltam ${fmt(goal - drank)} ml · cerca de ${Math.ceil((goal - drank) / 250)} copos de 250 ml.`}</p>
+      <p class="eyebrow">Hidratação de hoje (Dia + Treino)</p>
+      <div class="water-num">${fmt(drank)} <small>/ ${fmt(wGoal)} ml</small></div>
+      <p class="note">${drank >= wGoal ? 'Meta de água batida. 30 pontos garantidos.' : `Faltam ${fmt(wGoal - drank)} ml · cerca de ${Math.ceil((wGoal - drank) / 250)} copos de 250 ml.`}</p>
       <div class="quick">
         ${[200, 250, 350, 500].map(ml => `<button class="btn" data-action="add-water" data-id="${ml}" id="water-${ml}">+${ml} ml<small>${ml === 200 ? 'copo pequeno' : ml === 250 ? 'copo' : ml === 350 ? 'lata' : 'garrafa'}</small></button>`).join('')}
       </div>
@@ -1716,7 +1684,7 @@ function renderAgua() {
     <div class="card-head">
       <div>
         <h2>${ICON.dropInline} Água Durante o Treino (Reposição do Suor)</h2>
-        <p class="sub">Segundo o Colégio Americano de Medicina do Esporte (ACSM), além da água do dia (${fmt(basal)} ml), você perde líquido transpirando e deve repor durante o treino.</p>
+        <p class="sub">Além da água basal do dia (${fmt(basal)} ml), você perde líquido transpirando e deve repor durante o treino.</p>
       </div>
     </div>
     <div class="grid-3">
@@ -1736,14 +1704,230 @@ function renderAgua() {
 
   <div class="grid-2">
     <div class="card">
-      <h2>Registros de hoje</h2>
+      <h2>Registros de água hoje</h2>
       ${water.length ? `<ul class="list" style="margin-top:12px">${[...water].reverse().map(w => `<li class="item"><div><div class="t">${ICON.dropInline} ${w.duranteTreino ? 'Água durante o treino' : 'Água do dia'}</div><div class="m">${w.hora}</div></div><div class="val c-water">${fmt(w.ml)} ml</div>${del('del-water', w.id)}</li>`).join('')}</ul>` : '<p class="empty">Nenhum registro ainda. Comece com um copo.</p>'}
     </div>
     <div class="card">
-      <h2>Últimos 7 dias</h2><p class="sub">Meta diária: ${fmt(basal)} ml basal + reposição dos treinos do dia</p>
-      <div class="week">${week}</div>
+      <h2>Hidratação · Últimos 7 dias</h2><p class="sub">Meta diária: ${fmt(basal)} ml basal + reposição dos treinos</p>
+      <div class="week">${waterWeek}</div>
     </div>
   </div>`;
+
+  const foodSection = `
+  <div class="grid-2">
+    <div class="card hero" style="grid-template-columns:auto minmax(0,1fr)">
+      <div class="ring-wrap">${ring(eaten / cGoal, 165, 14, eaten > cGoal * 1.1 ? 'var(--danger)' : 'var(--food)')}
+        <div class="ring-center"><div class="big" style="font-size:1.9rem">${fmt(Math.abs(left))}</div><div class="lbl">${left >= 0 ? 'kcal restantes' : 'kcal acima'}</div></div>
+      </div>
+      <div class="goals" style="display:grid;gap:10px">
+        ${stat('Consumido', fmt(eaten), 'kcal')}
+        ${stat('Meta diária', fmt(cGoal), 'kcal')}
+        <div class="stat"><div class="k">Proteína</div><div class="v">${fmt(prot)}<small>/ ${pg} g</small></div>${bar(prot / pg, 'var(--food)')}</div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>${ICON.fireInline} Adicionar alimento</h2><p class="sub">Registre suas refeições e acompanhe calorias e proteína.</p>
+      <form class="form" data-form="meal" id="meal-form">
+        <label class="field"><span>Refeição</span><select name="tipo" id="meal-tipo">${MEAL_TYPES.map(t => `<option ${t === defaultMeal() ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="field"><span>Alimento</span><input name="nome" id="meal-nome" list="foods" required placeholder="Ex.: Frango grelhado (100g)" autocomplete="off" /></label>
+        <datalist id="foods">${FOODS.map(f => `<option value="${f[0]}">`).join('')}</datalist>
+        <div class="row-2">
+          <label class="field"><span>Calorias (kcal)</span><input name="kcal" id="meal-kcal" type="number" min="0" max="5000" required /></label>
+          <label class="field"><span>Proteína (g)</span><input name="prot" id="meal-prot" type="number" min="0" max="500" step="0.1" /></label>
+        </div>
+        <button class="btn food" id="meal-save">Adicionar</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>Refeições de hoje</h2>
+      ${groupedMeals || '<p class="empty">Nenhuma refeição registrada hoje.</p>'}
+    </div>
+    <div class="card">
+      <h2>Como sua meta calórica é calculada</h2><p class="sub">Fórmula Mifflin-St Jeor com base nas suas medidas.</p>
+      <div class="grid-3" style="grid-template-columns:1fr 1fr">
+        ${stat('Metabolismo basal', fmt(bmr()), 'kcal')}
+        ${stat('Gasto diário', fmt(tdee()), 'kcal')}
+        ${stat('Gasto em treinos hoje', fmt(kcalOut(k)), 'kcal')}
+        ${stat('Saldo do dia', (eaten - tdee() - kcalOut(k) > 0 ? '+' : '') + fmt(eaten - tdee() - kcalOut(k)), 'kcal')}
+      </div>
+      <p class="note">Objetivo atual: ${objetivo}. Para ganhar os 30 pontos de alimentação, fique entre 90% e 110% da meta.</p>
+    </div>
+  </div>`;
+
+  return `${setupBanner()}
+  <div class="sub-tabs" role="tablist" aria-label="Filtro de Nutrição">
+    <button type="button" class="sub-tab ${nutriTab === 'tudo' ? 'active' : ''}" data-action="set-nutri-tab" data-id="tudo">Tudo</button>
+    <button type="button" class="sub-tab ${nutriTab === 'agua' ? 'active' : ''}" data-action="set-nutri-tab" data-id="agua">${ICON.dropInline}<span>Hidratação (${fmt(drank)} ml)</span></button>
+    <button type="button" class="sub-tab ${nutriTab === 'calorias' ? 'active' : ''}" data-action="set-nutri-tab" data-id="calorias">${ICON.fireInline}<span>Alimentação (${fmt(eaten)} kcal)</span></button>
+  </div>
+  ${showWater ? waterSection : ''}
+  ${showFood ? foodSection : ''}`;
+}
+
+/* ---------- Tela: Configurações (Lembretes + Conta) ---------- */
+function renderAvatarHtml(large = false) {
+  const p = P();
+  const cls = large ? 'avatar-slot lg' : 'avatar-slot';
+  if (p.avatarUrl) {
+    return `<div class="${cls}"><img src="${esc(p.avatarUrl)}" alt="Foto de perfil" /></div>`;
+  }
+  const initials = (p.nome || currentUserEmail || 'U').trim().split(/\s+/).slice(0, 2).map(s => s[0]?.toUpperCase() || '').join('');
+  return `<div class="${cls}" title="Foto de perfil">${initials || ICON.user}</div>`;
+}
+
+function renderConfiguracoes() {
+  const k = dkey();
+  const notif = S.notifications || {};
+  const notifPerm = ('Notification' in window) ? Notification.permission : 'unsupported';
+
+  const waterOn = notif.waterEnabled !== false;
+  const mealOn = notif.mealEnabled !== false;
+  const workoutOn = notif.workoutEnabled !== false;
+  const mealTimes = Array.isArray(notif.mealTimes) && notif.mealTimes.length ? [...notif.mealTimes].sort() : ['08:00', '12:00', '16:00', '20:00'];
+  const workoutTime = notif.workoutTime || '18:00';
+
+  const lembretesView = `
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2>${ICON.bell} Notificações no Celular (Web Push)</h2>
+        <p class="sub" style="margin-bottom:0">Habilite ou desabilite cada lembrete abaixo individualmente. Os alertas chegam diretamente na barra de notificações do seu celular.</p>
+      </div>
+      <button class="btn ${notifPerm === 'granted' ? 'ghost' : 'primary'} small" data-action="enable-notifications">
+        ${notifPerm === 'granted' ? `${ICON.check}<span>Notificações Ativas (Testar)</span>` : `${ICON.bell}<span>Ativar notificações no celular</span>`}
+      </button>
+    </div>
+  </div>
+
+  <!-- 1. Lembrete de Hidratação (Timer por intervalo escrito pelo usuário) -->
+  <div class="reminder-card ${waterOn ? '' : 'disabled'}">
+    <div class="reminder-head">
+      <div class="reminder-title-wrap">
+        ${ICON.dropInline}
+        <div>
+          <h2 style="margin:0">Hidratação</h2>
+          <p class="note" style="margin:2px 0 0">Timer contínuo — escreva de quanto em quanto tempo (em minutos) deseja ser lembrado.</p>
+        </div>
+      </div>
+      <label class="switch" title="Habilitar ou desabilitar lembrete de Hidratação">
+        <input type="checkbox" data-action="toggle-reminder" data-id="waterEnabled" ${waterOn ? 'checked' : ''} />
+        <span class="switch-track"></span>
+      </label>
+    </div>
+    <form class="form reminder-body" data-form="notif-water">
+      <div class="row-2">
+        <label class="field">
+          <span>Lembrar a cada (minutos):</span>
+          <input name="waterIntervalMin" type="number" min="1" max="720" value="${Number(notif.waterIntervalMin) || 90}" placeholder="Ex.: 45" required ${waterOn ? '' : 'disabled'} />
+        </label>
+        <label class="field">
+          <span>Próximo disparo de água em:</span>
+          <input id="water-timer-countdown" value="${!waterOn ? 'Lembrete desativado' : (waterOf(k) >= waterGoal(k) ? 'Meta de água concluída hoje' : formatWaterCountdown((notif.nextWaterRemindAt || (Date.now() + getWaterIntervalMs())) - Date.now()))}" disabled />
+        </label>
+      </div>
+      <div>
+        <button type="submit" class="btn water small" ${waterOn ? '' : 'disabled'}>${ICON.clock}<span>Salvar intervalo e reiniciar timer</span></button>
+      </div>
+    </form>
+  </div>
+
+  <!-- 2. Lembrete de Alimentação (Despertador nos horários das refeições) -->
+  <div class="reminder-card ${mealOn ? '' : 'disabled'}">
+    <div class="reminder-head">
+      <div class="reminder-title-wrap">
+        ${ICON.fireInline}
+        <div>
+          <h2 style="margin:0">Alimentação (Calorias)</h2>
+          <p class="note" style="margin:2px 0 0">Funciona como despertador — adicione os horários em que você costuma comer.</p>
+        </div>
+      </div>
+      <label class="switch" title="Habilitar ou desabilitar lembrete de Alimentação">
+        <input type="checkbox" data-action="toggle-reminder" data-id="mealEnabled" ${mealOn ? 'checked' : ''} />
+        <span class="switch-track"></span>
+      </label>
+    </div>
+    <div class="reminder-body">
+      <div class="alarm-list">
+        ${mealTimes.length
+          ? mealTimes.map(t => `<span class="alarm-pill">${ICON.clock}<span>${esc(t)}</span><button type="button" data-action="remove-meal-time" data-id="${esc(t)}" title="Remover horário" ${mealOn ? '' : 'disabled'}>×</button></span>`).join('')
+          : '<span class="note" style="margin:0">Nenhum horário de refeição configurado.</span>'}
+      </div>
+      <form class="form" data-form="add-meal-time" style="grid-template-columns:minmax(0,180px) auto;align-items:end">
+        <label class="field">
+          <span>Adicionar horário de refeição:</span>
+          <input name="mealTime" type="time" value="12:30" required ${mealOn ? '' : 'disabled'} />
+        </label>
+        <button type="submit" class="btn food small" ${mealOn ? '' : 'disabled'}>${ICON.plus}<span>Adicionar alarme</span></button>
+      </form>
+    </div>
+  </div>
+
+  <!-- 3. Lembrete de Treino (Despertador na hora do treino) -->
+  <div class="reminder-card ${workoutOn ? '' : 'disabled'}">
+    <div class="reminder-head">
+      <div class="reminder-title-wrap">
+        ${ICON.dumbbellInline}
+        <div>
+          <h2 style="margin:0">Treino</h2>
+          <p class="note" style="margin:2px 0 0">Funciona como despertador — escolha o horário em que costuma treinar nos seus dias de treino.</p>
+        </div>
+      </div>
+      <label class="switch" title="Habilitar ou desabilitar lembrete de Treino">
+        <input type="checkbox" data-action="toggle-reminder" data-id="workoutEnabled" ${workoutOn ? 'checked' : ''} />
+        <span class="switch-track"></span>
+      </label>
+    </div>
+    <form class="form reminder-body" data-form="notif-workout">
+      <div class="row-2" style="align-items:end">
+        <label class="field">
+          <span>Horário do despertador de treino:</span>
+          <input name="workoutTime" type="time" value="${esc(workoutTime)}" required ${workoutOn ? '' : 'disabled'} />
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="btn primary small" ${workoutOn ? '' : 'disabled'}>${ICON.check}<span>Salvar horário</span></button>
+          <button type="button" class="btn ghost small" data-action="open-missed-dialog" ${workoutOn ? '' : 'disabled'}>Simular cobrança 24h</button>
+        </div>
+      </div>
+    </form>
+  </div>`;
+
+  const contaView = `
+  <div class="card">
+    <h2>${ICON.user} Minha Conta & Foto de Perfil</h2>
+    <p class="sub">Personalize sua foto de perfil exibida no canto superior esquerdo e gerencie sua sessão.</p>
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:18px">
+      ${renderAvatarHtml(true)}
+      <div style="display:grid;gap:6px">
+        <div style="font-family:var(--font-display);font-weight:700;font-size:1.15rem">${esc(S.profile.nome || currentUserEmail)}</div>
+        <div class="note" style="margin:0">${esc(currentUserEmail)} · Perfil: <b>${esc(getEffectiveRole().toUpperCase())}</b></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+          <label class="btn ghost small" style="cursor:pointer">
+            <span>Alterar foto de perfil</span>
+            <input type="file" id="avatar-file-input" accept="image/*" style="display:none" />
+          </label>
+          ${S.profile.avatarUrl ? `<button type="button" class="btn danger small" data-action="remove-avatar">Remover foto</button>` : ''}
+        </div>
+      </div>
+    </div>
+
+    <div style="padding-top:16px;box-shadow:0 -1px 0 var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div>
+        <div style="font-weight:600;font-size:.92rem">Encerrar sessão</div>
+        <p class="note" style="margin:2px 0 0">Desconecte sua conta deste dispositivo com segurança.</p>
+      </div>
+      <button type="button" class="btn danger" id="logout-btn" data-action="logout">${ICON.logout}<span>Sair da conta</span></button>
+    </div>
+  </div>`;
+
+  return `
+  <div class="sub-tabs" role="tablist" aria-label="Seções de Configurações">
+    <button type="button" class="sub-tab ${settingsTab === 'lembretes' ? 'active' : ''}" data-action="set-settings-tab" data-id="lembretes">${ICON.bell}<span>Lembretes</span></button>
+    <button type="button" class="sub-tab ${settingsTab === 'conta' ? 'active' : ''}" data-action="set-settings-tab" data-id="conta">${ICON.user}<span>Conta</span></button>
+  </div>
+  ${settingsTab === 'lembretes' ? lembretesView : contaView}`;
 }
 
 /* ---------- Tela: Medidas ---------- */
@@ -1911,10 +2095,10 @@ async function logoutUser() {
 const RENDER = {
   inicio: renderInicio,
   treinos: renderTreinos,
-  calorias: renderCalorias,
-  agua: renderAgua,
+  nutricao: renderNutricao,
   medidas: renderMedidas,
   alunos: renderAlunos,
+  configuracoes: renderConfiguracoes,
 };
 
 const ADMIN_RENDER = {
@@ -1931,17 +2115,19 @@ function render(animate = false) {
     return;
   }
 
-  const role = S.profile.role || 'user';
-  const firstName = (S.profile.nome || currentUserEmail).split(' ')[0];
+  const realRole = S.profile.role || 'user';
+  const effRole = getEffectiveRole();
+  const displayName = S.profile.nome || currentUserEmail.split('@')[0];
+  const firstName = displayName.split(' ')[0];
 
-  if (currentArea === 'admin' && role !== 'admin') {
+  if (currentArea === 'admin' && realRole !== 'admin') {
     currentArea = 'app';
     route = 'inicio';
     location.hash = '#/app/inicio';
     toast('Acesso negado: a rota /admin é restrita a administradores.');
   }
 
-  if (currentArea === 'app' && route === 'alunos' && role === 'user') {
+  if (currentArea === 'app' && route === 'alunos' && effRole === 'user') {
     route = 'inicio';
     location.hash = '#/app/inicio';
     toast('Acesso restrito a Personal Trainers.');
@@ -1960,7 +2146,7 @@ function render(animate = false) {
       <b>${esc(firstName)}</b>
       <button class="btn ghost small" data-action="logout" style="padding:4px 9px;font-size:.75rem">Sair</button>`;
     $('#admin-nav-user').innerHTML = `
-      <div>Administrador <b style="color:var(--text)">${esc(S.profile.nome || firstName)}</b></div>
+      <div>Administrador <b style="color:var(--text)">${esc(displayName)}</b></div>
       <div class="nav-user-email">${esc(currentUserEmail)}</div>
       <div style="display:flex;gap:6px;margin-top:4px">
         <button class="btn danger small" data-action="logout" style="width:100%;padding:6px 10px;font-size:.75rem">Sair</button>
@@ -1976,18 +2162,30 @@ function render(animate = false) {
   $('#admin-shell').style.display = 'none';
   $('#app-shell').style.display = '';
 
+  // Aba Meus Alunos aparece para Personal ('trainer') ou Admin simulando Personal
   const navAlunos = $('#nav-alunos');
-  if (navAlunos) navAlunos.style.display = (role === 'trainer' || role === 'admin') ? '' : 'none';
+  if (navAlunos) navAlunos.style.display = effRole === 'trainer' ? '' : 'none';
 
+  // Controles de visualização exclusivos para o Administrador real
+  const isRealAdmin = realRole === 'admin';
   const adminBackWrap = $('#admin-back-btn-wrap');
-  const topbarAdminBtn = $('#topbar-admin-btn');
-  if (adminBackWrap) adminBackWrap.style.display = role === 'admin' ? '' : 'none';
-  if (topbarAdminBtn) topbarAdminBtn.style.display = role === 'admin' ? '' : 'none';
+  const topbarAdminControls = $('#topbar-admin-controls');
+  if (adminBackWrap) adminBackWrap.style.display = isRealAdmin ? 'grid' : 'none';
+  if (topbarAdminControls) topbarAdminControls.style.display = isRealAdmin ? 'flex' : 'none';
 
-  const roleBadge = $('#app-role-badge');
-  if (roleBadge) {
-    roleBadge.textContent = role.toUpperCase();
-    roleBadge.className = `role-chip ${role}`;
+  if (isRealAdmin) {
+    const nextLabel = adminPreviewRole === 'trainer' ? 'Ver como Aluno' : 'Ver como Personal';
+    const currLabel = adminPreviewRole === 'trainer' ? 'Visão: Personal' : 'Visão: Aluno';
+    const topToggle = $('#topbar-toggle-preview-btn');
+    const sideToggleLbl = $('#sidebar-toggle-preview-label');
+    if (topToggle) topToggle.textContent = `${currLabel} · ${nextLabel}`;
+    if (sideToggleLbl) sideToggleLbl.textContent = nextLabel;
+  }
+
+  // Topo esquerdo: Foto de perfil (espaço reservado) + Nome do Usuário acima do dia de hoje e título da aba
+  const topProfile = $('#topbar-profile');
+  if (topProfile) {
+    topProfile.innerHTML = `${renderAvatarHtml(false)}<span class="topbar-user-name">${esc(displayName)}</span>`;
   }
 
   const sc = score();
@@ -1996,16 +2194,13 @@ function render(animate = false) {
   $('#page-title').textContent = TITLES[route] || TITLES.inicio;
   $('#topbar-score').innerHTML = `${ring(sc.total / 100, 34, 5, 'var(--lime)')}<b>${sc.total}</b><span>pts hoje</span>`;
 
-  $('#topbar-user').innerHTML = `
-    <span class="role-chip ${esc(role)}">${esc(role)}</span>
-    <b>${esc(firstName)}</b>
-    <button class="btn ghost small" data-action="logout" id="logout-btn" style="padding:4px 9px;font-size:.75rem">Sair</button>`;
+  const settingsBtn = $('#topbar-settings-btn');
+  if (settingsBtn) settingsBtn.classList.toggle('active', route === 'configuracoes');
+
+  // Na barra lateral do /app não há mais botão Sair (fica em Configurações -> Conta)
   $('#nav-user').innerHTML = `
-    <div>Conectado como <b style="color:var(--text)">${esc(S.profile.nome || firstName)}</b></div>
-    <div class="nav-user-email">${esc(currentUserEmail)}</div>
-    <div style="display:flex;gap:6px;margin-top:4px">
-      <button class="btn danger small" data-action="logout" style="width:100%;padding:6px 10px;font-size:.75rem">Sair</button>
-    </div>`;
+    <div>Conectado como <b style="color:var(--text)">${esc(displayName)}</b></div>
+    <div class="nav-user-email">${esc(currentUserEmail)}</div>`;
 
   renderAlertBanners();
 
@@ -2024,10 +2219,10 @@ function render(animate = false) {
 
 function go() {
   const rawHash = location.hash.slice(1);
-  const role = S.profile.role || 'user';
+  const realRole = S.profile.role || 'user';
 
   if (rawHash.startsWith('/admin')) {
-    if (role !== 'admin') {
+    if (realRole !== 'admin') {
       currentArea = 'app';
       route = 'inicio';
       location.hash = '#/app/inicio';
@@ -2042,7 +2237,12 @@ function go() {
     adminRoute = ADMIN_RENDER[sub] ? sub : 'users';
   } else {
     currentArea = 'app';
-    const sub = rawHash.replace(/^\/?app\/?/, '').replace(/^\/+/, '') || 'inicio';
+    let sub = rawHash.replace(/^\/?app\/?/, '').replace(/^\/+/, '') || 'inicio';
+    // Redireciona rotas antigas agua/calorias para a área unificada nutricao
+    if (sub === 'agua' || sub === 'calorias') {
+      nutriTab = sub;
+      sub = 'nutricao';
+    }
     route = RENDER[sub] ? sub : 'inicio';
   }
 
@@ -2122,11 +2322,54 @@ async function generateWorkoutFromCatalog(focoDesejado = 'Peito e Tríceps') {
 const ACTIONS = {
   'logout': () => logoutUser(),
   'enable-notifications': () => requestNotificationPermission(),
-  'switch-to-app-view': () => {
+  'switch-to-app-view': async id => {
+    if (S.profile.role === 'admin') {
+      adminPreviewRole = id === 'trainer' ? 'trainer' : 'user';
+      if (adminPreviewRole === 'trainer') {
+        await fetchAllProfilesForAdminOrTrainer();
+      }
+    }
     currentArea = 'app';
     route = 'inicio';
     location.hash = '#/app/inicio';
     render(true);
+    if (S.profile.role === 'admin') {
+      toast(adminPreviewRole === 'trainer' ? 'Visualizando como Personal' : 'Visualizando como Aluno');
+    }
+  },
+  'toggle-admin-preview-role': async () => {
+    if (S.profile.role !== 'admin') return;
+    adminPreviewRole = adminPreviewRole === 'trainer' ? 'user' : 'trainer';
+    if (adminPreviewRole === 'trainer') {
+      await fetchAllProfilesForAdminOrTrainer();
+    } else if (route === 'alunos') {
+      route = 'inicio';
+      location.hash = '#/app/inicio';
+    }
+    render(true);
+    toast(adminPreviewRole === 'trainer' ? 'Alternado para visão de Personal' : 'Alternado para visão de Aluno');
+  },
+  'open-settings': () => {
+    currentArea = 'app';
+    route = 'configuracoes';
+    location.hash = '#/app/configuracoes';
+    render(true);
+  },
+  'set-settings-tab': id => {
+    settingsTab = id === 'conta' ? 'conta' : 'lembretes';
+    render();
+  },
+  'set-nutri-tab': id => {
+    nutriTab = ['tudo', 'agua', 'calorias'].includes(id) ? id : 'tudo';
+    render();
+  },
+  'remove-meal-time': id => {
+    S.notifications.mealTimes = (S.notifications.mealTimes || []).filter(t => String(t) !== String(id));
+    commit(`Horário ${id} removido`);
+  },
+  'remove-avatar': () => {
+    S.profile.avatarUrl = '';
+    commit('Foto de perfil removida');
   },
   'switch-to-admin-view': () => {
     if (S.profile.role !== 'admin') {
@@ -2156,18 +2399,18 @@ const ACTIONS = {
     toast('Exercício removido do catálogo');
   },
   'generate-quick-ai-workout': () => {
-    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode criar planos de treino.');
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar planos de treino.');
     const focos = ['Peito e Tríceps', 'Costas e Bíceps', 'Pernas e Ombros'];
     const foco = focos[S.workouts.length % focos.length];
     generateWorkoutFromCatalog(foco);
   },
   'prescribe-workout': (id, btn) => {
-    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode prescrever treinos.');
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode prescrever treinos.');
     selectedStudentId = id;
     openWorkoutDialog(null, id, btn.dataset.name);
   },
   'edit-student-workout': (id, btn) => {
-    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode editar treinos.');
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos.');
     const studentId = btn.dataset.studentId;
     const studentName = btn.dataset.studentName;
     const list = studentWorkoutsMap[String(studentId)] || [];
@@ -2176,7 +2419,7 @@ const ACTIONS = {
     openWorkoutDialog(workout, studentId, studentName);
   },
   'del-student-workout': async (id, btn) => {
-    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode remover treinos.');
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode remover treinos.');
     const studentId = btn.dataset.studentId;
     const list = studentWorkoutsMap[String(studentId)] || [];
     const workout = list.find(w => String(w.id) === String(id));
@@ -2304,7 +2547,7 @@ const ACTIONS = {
     commit();
   },
   'del-workout': async id => {
-    if (S.profile.role === 'user') return toast('Apenas o seu Personal Trainer pode excluir planos de treino.');
+    if (getEffectiveRole() === 'user') return toast('Apenas o seu Personal Trainer pode excluir planos de treino.');
     const w = S.workouts.find(x => String(x.id) === String(id));
     if (w && confirm(`Excluir "${w.nome}"?`)) {
       S.workouts = S.workouts.filter(x => String(x.id) !== String(id));
@@ -2315,11 +2558,11 @@ const ACTIONS = {
     }
   },
   'new-workout': () => {
-    if (S.profile.role === 'user') return toast('Apenas o seu Personal Trainer pode criar planos de treino.');
+    if (getEffectiveRole() === 'user') return toast('Apenas o seu Personal Trainer pode criar planos de treino.');
     openWorkoutDialog();
   },
   'edit-workout': id => {
-    if (S.profile.role === 'user') return toast('Apenas o seu Personal Trainer pode editar planos de treino.');
+    if (getEffectiveRole() === 'user') return toast('Apenas o seu Personal Trainer pode editar planos de treino.');
     openWorkoutDialog(S.workouts.find(x => String(x.id) === String(id)));
   },
   'add-ex-row': () => addExRow(),
@@ -2567,10 +2810,28 @@ const FORMS = {
     commit(gained > 0 ? `Treino finalizado · +${gained} pontos` : 'Treino salvo no Supabase');
   },
 
-  'notif-settings': f => {
-    S.notifications.waterIntervalMin = +f.waterIntervalMin.value || 90;
+  'notif-water': f => {
+    const min = Math.max(1, Math.min(720, Math.round(+f.waterIntervalMin.value || 90)));
+    S.notifications.waterIntervalMin = min;
+    S.notifications.waterEnabled = true;
     scheduleExactWaterTimer(true);
-    commit(`Timer de água iniciado (${S.notifications.waterIntervalMin} min)`);
+    commit(`Lembrete de hidratação configurado para cada ${min} min`);
+  },
+
+  'add-meal-time': f => {
+    const val = (f.mealTime.value || '').trim();
+    if (!/^\d{2}:\d{2}$/.test(val)) return toast('Informe um horário válido (HH:MM)');
+    const current = Array.isArray(S.notifications.mealTimes) ? S.notifications.mealTimes : [];
+    if (current.includes(val)) return toast(`O horário ${val} já está configurado`);
+    S.notifications.mealTimes = [...current, val].sort();
+    commit(`Alarme de alimentação adicionado às ${val}`);
+  },
+
+  'notif-workout': f => {
+    const val = (f.workoutTime.value || '').trim();
+    if (!/^\d{2}:\d{2}$/.test(val)) return toast('Informe um horário válido (HH:MM)');
+    S.notifications.workoutTime = val;
+    commit(`Despertador de treino configurado para ${val}`);
   },
 
   'missed-workout': f => {
@@ -2669,7 +2930,7 @@ const FORMS = {
   },
 
   workout: async f => {
-    if (S.profile.role === 'user') return toast('Apenas o Personal Trainer pode criar ou editar planos de treino.');
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar ou editar planos de treino.');
     const exercicios = $$('.ex-row', f).map(r => ({
       nome: r.querySelector('[name="ex-nome"]').value.trim(),
       series: Math.max(1, +r.querySelector('[name="ex-series"]').value || 1),
@@ -2752,12 +3013,57 @@ const FORMS = {
 document.addEventListener('click', e => {
   const btn = e.target.closest('[data-action]');
   if (!btn) return;
-  if (btn.tagName === 'SELECT') return;
+  if (btn.tagName === 'SELECT' || btn.tagName === 'INPUT') return;
   const fn = ACTIONS[btn.dataset.action];
   if (fn) { e.preventDefault(); fn(btn.dataset.id, btn); }
 });
 
 document.addEventListener('change', async e => {
+  // 1. Upload de foto de perfil (redimensiona para manter leve no localStorage/Supabase)
+  if (e.target.id === 'avatar-file-input') {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 160;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        S.profile.avatarUrl = canvas.toDataURL('image/jpeg', 0.82);
+        commit('Foto de perfil atualizada');
+      };
+      img.onerror = () => toast('Não foi possível ler a imagem selecionada.');
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+    return;
+  }
+
+  // 2. Switches booleanos de lembretes (Hidratação, Alimentação, Treino)
+  if (e.target.matches('input[data-action="toggle-reminder"]')) {
+    const key = e.target.dataset.id;
+    const allowed = ['waterEnabled', 'mealEnabled', 'workoutEnabled'];
+    if (!allowed.includes(key)) return;
+    S.notifications[key] = Boolean(e.target.checked);
+    if (key === 'waterEnabled') {
+      scheduleExactWaterTimer(false);
+    }
+    const labels = {
+      waterEnabled: 'Lembrete de Hidratação',
+      mealEnabled: 'Lembrete de Alimentação',
+      workoutEnabled: 'Lembrete de Treino',
+    };
+    commit(`${labels[key]} ${S.notifications[key] ? 'habilitado' : 'desabilitado'}`);
+    return;
+  }
+
   const sel = e.target.closest('select[data-action]');
   if (!sel) return;
   const action = sel.dataset.action;
@@ -2835,9 +3141,11 @@ setInterval(() => {
     const cd = $('#water-timer-countdown');
     if (cd) {
       const k = dkey();
-      cd.value = waterOf(k) >= waterGoal(k)
-        ? 'Meta de água concluída hoje'
-        : formatWaterCountdown((S.notifications.nextWaterRemindAt || (Date.now() + getWaterIntervalMs())) - Date.now());
+      cd.value = S.notifications.waterEnabled === false
+        ? 'Lembrete desativado'
+        : (waterOf(k) >= waterGoal(k)
+          ? 'Meta de água concluída hoje'
+          : formatWaterCountdown((S.notifications.nextWaterRemindAt || (Date.now() + getWaterIntervalMs())) - Date.now()));
     }
     checkPeriodicNotifications();
   }

@@ -125,81 +125,107 @@ async function run() {
         url: './index.html#/app/inicio',
       });
     } else {
-      // 1. Cobrança de Hidratação exatamente quando o timer de água fechar (mesmo com o app fechado)
-      const intervalMin = Number(notif.waterIntervalMin) || 90;
-      const intervalMs = intervalMin * 60000;
-      const lastRemindAt = Number(notif.lastWaterRemindAt) || 0;
-      const nextDueAt = Number(notif.nextWaterRemindAt) || (lastRemindAt > 0 ? lastRemindAt + intervalMs : 0);
+      const nowMinutes = br.hour * 60 + br.minute;
+      const toMinutes = hhmm => {
+        const [h, m] = String(hhmm || '').split(':').map(Number);
+        return Number.isFinite(h) && Number.isFinite(m) ? (h * 60 + m) : -1;
+      };
 
-      const waterTimerClosed = nextDueAt > 0 ? (br.timestamp + 60000 >= nextDueAt) : (br.timestamp - lastRemindAt >= intervalMs);
+      // 1. Cobrança de Hidratação (timer por intervalo definido pelo usuário)
+      if (notif.waterEnabled !== false) {
+        const intervalMin = Math.max(1, Number(notif.waterIntervalMin) || 90);
+        const intervalMs = intervalMin * 60000;
+        const lastRemindAt = Number(notif.lastWaterRemindAt) || 0;
+        const nextDueAt = Number(notif.nextWaterRemindAt) || (lastRemindAt > 0 ? lastRemindAt + intervalMs : 0);
 
-      if (drankMl < waterGoal && waterTimerClosed && (br.hour >= 7 && br.hour <= 23)) {
-        const falta = waterGoal - drankMl;
-        const dueAtExact = nextDueAt > br.timestamp ? nextDueAt : br.timestamp;
-        messagesToSend.push({
-          title: `O timer de água fechou, ${nome}`,
-          body: `Hora de beber água. Você registrou ${drankMl} ml de ${waterGoal} ml hoje (faltam ${falta} ml). Beba 250 ml agora.`,
-          tag: 'pulso-water-timer',
-          url: './index.html#/app/agua',
-          dueAt: dueAtExact,
-        });
-        notif.lastWaterRemindAt = br.timestamp;
-        notif.nextWaterRemindAt = br.timestamp + intervalMs;
-        notifModified = true;
+        const waterTimerClosed = nextDueAt > 0 ? (br.timestamp + 60000 >= nextDueAt) : (br.timestamp - lastRemindAt >= intervalMs);
+
+        if (drankMl < waterGoal && waterTimerClosed && (br.hour >= 7 && br.hour <= 23)) {
+          const falta = waterGoal - drankMl;
+          const dueAtExact = nextDueAt > br.timestamp ? nextDueAt : br.timestamp;
+          messagesToSend.push({
+            title: `O timer de água fechou, ${nome}`,
+            body: `Hora de beber água. Você registrou ${drankMl} ml de ${waterGoal} ml hoje (faltam ${falta} ml). Beba 250 ml agora.`,
+            tag: 'pulso-water-timer',
+            url: './index.html#/app/nutricao',
+            dueAt: dueAtExact,
+          });
+          notif.lastWaterRemindAt = br.timestamp;
+          notif.nextWaterRemindAt = br.timestamp + intervalMs;
+          notifModified = true;
+        }
       }
 
-      // 2. Cobrança de 24h após o último treino
-      const lastW = Number(p.last_workout_at) || 0;
-      const hoursSinceWorkout = lastW ? (br.timestamp - lastW) / 3600000 : 0;
-      const justifiedToday = (p.missed_reasons || []).some(r => r.data === br.dkey);
-      const lastMissedPushAt = Number(notif.lastMissedPromptAt) || 0;
+      // 2. Despertador de Treino + Cobrança de 24h após o último treino
+      if (notif.workoutEnabled !== false) {
+        const workoutTime = notif.workoutTime || '18:00';
+        const workoutMin = toMinutes(workoutTime);
+        const workoutAlarmKey = `${br.dkey}-${workoutTime}`;
+        if (
+          workoutMin >= 0 &&
+          nowMinutes >= workoutMin &&
+          nowMinutes < workoutMin + 20 &&
+          !trainedToday &&
+          isTrainDay &&
+          notif.lastWorkoutAlarmKey !== workoutAlarmKey
+        ) {
+          messagesToSend.push({
+            title: `Hora do treino (${workoutTime}), ${nome}`,
+            body: 'Seu despertador de treino tocou. Toque para iniciar sua ficha de hoje.',
+            tag: 'pulso-workout-alarm',
+            url: './index.html#/app/treinos',
+          });
+          notif.lastWorkoutAlarmKey = workoutAlarmKey;
+          notifModified = true;
+        }
 
-      if (
-        lastW > 0 &&
-        hoursSinceWorkout >= 24 &&
-        !trainedToday &&
-        isTrainDay &&
-        !justifiedToday &&
-        br.hour >= 9 &&
-        br.hour <= 22 &&
-        (br.timestamp - lastMissedPushAt >= 4 * 3600000)
-      ) {
-        messagesToSend.push({
-          title: `${nome}, faz ${Math.floor(hoursSinceWorkout)}h desde o último treino`,
-          body: 'Por que você ainda não treinou hoje? Toque para abrir seu treino e preencher suas séries ou justificar.',
-          tag: 'pulso-workout-24h',
-          url: './index.html#/app/treinos',
-        });
-        notif.lastMissedPromptAt = br.timestamp;
-        notifModified = true;
+        const lastW = Number(p.last_workout_at) || 0;
+        const hoursSinceWorkout = lastW ? (br.timestamp - lastW) / 3600000 : 0;
+        const justifiedToday = (p.missed_reasons || []).some(r => r.data === br.dkey);
+        const lastMissedPushAt = Number(notif.lastMissedPromptAt) || 0;
+
+        if (
+          lastW > 0 &&
+          hoursSinceWorkout >= 24 &&
+          !trainedToday &&
+          isTrainDay &&
+          !justifiedToday &&
+          br.hour >= 9 &&
+          br.hour <= 22 &&
+          (br.timestamp - lastMissedPushAt >= 4 * 3600000)
+        ) {
+          messagesToSend.push({
+            title: `${nome}, faz ${Math.floor(hoursSinceWorkout)}h desde o último treino`,
+            body: 'Por que você ainda não treinou hoje? Toque para abrir seu treino e preencher suas séries ou justificar.',
+            tag: 'pulso-workout-24h',
+            url: './index.html#/app/treinos',
+          });
+          notif.lastMissedPromptAt = br.timestamp;
+          notifModified = true;
+        }
       }
 
-      // 3. Cobrança de Alimentação (1x por faixa de horário de refeição)
-      let mealMsg = null;
-      let mealSlot = null;
-      if (br.hour >= 8 && br.hour < 11 && mealRows.length === 0) {
-        mealMsg = 'Ainda não vimos seu Café da manhã hoje.';
-        mealSlot = `${br.dkey}-cafe`;
-      } else if (br.hour >= 12 && br.hour < 15 && !mealRows.some(m => m.tipo === 'Almoço')) {
-        mealMsg = 'Hora do Almoço. Não esqueça de se alimentar e registrar as calorias.';
-        mealSlot = `${br.dkey}-almoco`;
-      } else if (br.hour >= 16 && br.hour < 18 && mealRows.length < 2) {
-        mealMsg = 'Hora do Lanche da tarde. Registre o que você comeu.';
-        mealSlot = `${br.dkey}-lanche`;
-      } else if (br.hour >= 19 && br.hour <= 22 && !mealRows.some(m => m.tipo === 'Jantar')) {
-        mealMsg = 'Já jantou? Registre seu Jantar para fechar os pontos de alimentação do dia.';
-        mealSlot = `${br.dkey}-jantar`;
-      }
+      // 3. Despertador de Alimentação (horários configurados pelo usuário)
+      if (notif.mealEnabled !== false) {
+        const mealTimes = Array.isArray(notif.mealTimes) && notif.mealTimes.length
+          ? notif.mealTimes
+          : ['08:00', '12:00', '16:00', '20:00'];
 
-      if (mealMsg && mealSlot && notif.lastMealPushSlot !== mealSlot) {
-        messagesToSend.push({
-          title: `Se alimente e registre, ${nome}`,
-          body: `${mealMsg} (${eatenKcal} de ${kcalGoal} kcal registradas hoje).`,
-          tag: 'pulso-meal',
-          url: './index.html#/app/calorias',
-        });
-        notif.lastMealPushSlot = mealSlot;
-        notifModified = true;
+        for (const t of mealTimes) {
+          const targetMin = toMinutes(t);
+          const alarmKey = `${br.dkey}-${t}`;
+          if (targetMin >= 0 && nowMinutes >= targetMin && nowMinutes < targetMin + 20 && notif.lastMealAlarmKey !== alarmKey) {
+            messagesToSend.push({
+              title: `Hora de se alimentar (${t}), ${nome}`,
+              body: `Lembrete de refeição. Você registrou ${eatenKcal} de ${kcalGoal} kcal hoje. Registre o que comeu.`,
+              tag: 'pulso-meal',
+              url: './index.html#/app/nutricao',
+            });
+            notif.lastMealAlarmKey = alarmKey;
+            notifModified = true;
+            break;
+          }
+        }
       }
     }
 
