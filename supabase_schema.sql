@@ -774,4 +774,83 @@ with check (
   )
 );
 
+-- =========================================================================
+-- ATUALIZAÇÃO: Treinos de Turma (2, 3, 4+ alunos), Cronômetro e Fotos de Início/Fim
+-- =========================================================================
+
+-- 1. Permite que novos usuários tenham dados físicos em branco até serem preenchidos pelo Personal
+alter table public.profiles
+  alter column sexo drop not null,
+  alter column idade drop not null,
+  alter column altura drop not null,
+  alter column altura_m drop not null,
+  alter column peso drop not null,
+  alter column atividade drop not null,
+  alter column objetivo drop not null;
+
+-- 2. Tabela de Treinos de Turma (separados pela quantidade de alunos presentes: '2', '3', '4+')
+create table if not exists public.class_workouts (
+  id uuid primary key default gen_random_uuid(),
+  class_id uuid not null references public.training_classes(id) on delete cascade,
+  trainer_id uuid references public.profiles(id) on delete set null,
+  group_size text not null check (group_size in ('2', '3', '4+')),
+  nome text not null,
+  foco text not null default '',
+  descricao text not null default '',
+  itens jsonb not null default '[]'::jsonb,
+  ordem int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_class_workouts_class_size on public.class_workouts (class_id, group_size);
+
+alter table public.class_workouts enable row level security;
+
+drop policy if exists "class_workouts_select_policy" on public.class_workouts;
+create policy "class_workouts_select_policy" on public.class_workouts
+for select to authenticated
+using (
+  trainer_id = auth.uid()
+  or public.is_admin()
+  or exists (
+    select 1 from public.training_classes c
+    where c.id = class_workouts.class_id and c.trainer_id = auth.uid()
+  )
+  or exists (
+    select 1 from public.training_class_members m
+    where m.class_id = class_workouts.class_id and m.student_id = auth.uid()
+  )
+);
+
+drop policy if exists "class_workouts_write_policy" on public.class_workouts;
+create policy "class_workouts_write_policy" on public.class_workouts
+for all to authenticated
+using (
+  public.is_admin()
+  or trainer_id = auth.uid()
+  or exists (
+    select 1 from public.training_classes c
+    where c.id = class_workouts.class_id and c.trainer_id = auth.uid()
+  )
+)
+with check (
+  public.is_admin()
+  or trainer_id = auth.uid()
+  or exists (
+    select 1 from public.training_classes c
+    where c.id = class_workouts.class_id and c.trainer_id = auth.uid()
+  )
+);
+
+-- 3. Colunas de cronômetro, fotos obrigatórias (início e fim) e vínculo de turma em workout_sessions
+alter table public.workout_sessions
+  add column if not exists started_at timestamptz,
+  add column if not exists ended_at timestamptz,
+  add column if not exists duration_sec int not null default 0,
+  add column if not exists start_photo_url text not null default '',
+  add column if not exists end_photo_url text not null default '',
+  add column if not exists class_id uuid references public.training_classes(id) on delete set null,
+  add column if not exists present_count text not null default '';
+
+
 

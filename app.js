@@ -16,6 +16,7 @@ const AI_SETTINGS_CACHE_KEY = 'pulso-ai-settings-v1';
 const SPORTS_CACHE_KEY = 'pulso-sports-catalog-v1';
 const SPORT_WORKOUTS_CACHE_KEY = 'pulso-sport-workouts-v1';
 const CLASSES_CACHE_KEY = 'pulso-training-classes-v1';
+const CLASS_WORKOUTS_CACHE_KEY = 'pulso-class-workouts-v1';
 
 const DEFAULT_SPORTS_NAMES = [
   'Atletismo', 'Badminton', 'Basquete', 'Beach Tennis', 'Beisebol', 'Boxe',
@@ -64,15 +65,15 @@ const DEFAULT_STATE = {
     sportPlanEnabled: false,
     role: 'user', // 'admin' | 'trainer' | 'user'
     trainer_id: null,
-    nascimento: { dia: 1, mes: 1, ano: 2000 },
-    sexo: 'm',
-    idade: 25,
-    altura: 175,
-    altura_m: 1.75,
-    peso: 75,
-    atividade: 1.55,
-    objetivo: 'manter',
-    meta_agua: 2650,
+    nascimento: null,
+    sexo: '',
+    idade: null,
+    altura: null,
+    altura_m: null,
+    peso: null,
+    atividade: null,
+    objetivo: '',
+    meta_agua: null,
     pontuacao: 0,
     configurado: false,
   },
@@ -96,6 +97,7 @@ const DEFAULT_STATE = {
   bestStreak: 0,
   workouts: [],
   sportWorkouts: [],
+  myClasses: [],
   measures: [],
   log: {},
 };
@@ -235,6 +237,10 @@ let editingSportId = null;        // esporte em edição no /admin/sports
 let sportWorkoutsCatalog = [];    // modelos gerais de treinos esportivos (user_id == null)
 let studentSportWorkoutsMap = {}; // { [studentId]: [sportWorkout, ...] }
 let trainerClasses = [];          // turmas criadas pelo Personal
+let classWorkoutsMap = {};        // { [classId]: [classWorkout, ...] }
+let editingClassWorkoutsId = null; // turma sendo editada na tela de Treinos da Turma
+let selectedClassPresentCount = '2'; // '2' | '3' | '4+' — quantidade de alunos presentes
+let studentSelectedClassId = '';     // turma selecionada na tela de Treinos do aluno
 
 // Retorna o papel efetivo no /app (permite ao Admin simular visão de Aluno ou de Personal Trainer)
 function getEffectiveRole() {
@@ -288,6 +294,72 @@ function loadLocalClasses() {
 function saveLocalClasses(list) {
   trainerClasses = Array.isArray(list) ? list : [];
   localStorage.setItem(CLASSES_CACHE_KEY, JSON.stringify(trainerClasses));
+}
+function loadLocalClassWorkouts() {
+  try {
+    const raw = localStorage.getItem(CLASS_WORKOUTS_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (e) { /* ignora */ }
+  return {};
+}
+function saveLocalClassWorkouts(map) {
+  classWorkoutsMap = map && typeof map === 'object' ? map : {};
+  localStorage.setItem(CLASS_WORKOUTS_CACHE_KEY, JSON.stringify(classWorkoutsMap));
+}
+
+// Detecta se existem campos em branco em Dados, Medidas ou Treinos de um aluno
+function getStudentMissingInfo(st, stMeasures = [], stWorkouts = [], stSportWorkouts = []) {
+  const dob = st?.nascimento;
+  const hasDob = Boolean(dob && dob.dia && dob.mes && dob.ano);
+  const dadosMissing = !st?.nome || !hasDob || !st?.sexo || !st?.altura_m || !st?.peso || !st?.atividade || !st?.objetivo;
+
+  const measureKeys = ['peso', 'cintura', 'quadril', 'peito', 'braco', 'coxa', 'gordura'];
+  const latestMeasure = [...(stMeasures || [])].sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')))[0];
+  const medidasMissing = !latestMeasure || measureKeys.some(k => latestMeasure[k] == null || latestMeasure[k] === '');
+
+  const sportEnabled = Boolean(st?.sport_plan_enabled ?? st?.notifications?.sportPlanEnabled ?? false);
+  const treinosMissing = !(stWorkouts || []).length || (sportEnabled && !(stSportWorkouts || []).length);
+
+  return {
+    dadosMissing,
+    medidasMissing,
+    treinosMissing,
+    anyMissing: dadosMissing || medidasMissing || treinosMissing,
+  };
+}
+
+function formatStopwatch(ms) {
+  const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const hh = Math.floor(totalSec / 3600);
+  const mm = Math.floor((totalSec % 3600) / 60);
+  const ss = totalSec % 60;
+  return `${pad(hh)}:${pad(mm)}:${pad(ss)}`;
+}
+
+function resizePhotoFile(file, maxDim = 540) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.onerror = () => reject(new Error('Imagem inválida'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('Falha ao ler arquivo'));
+    reader.readAsDataURL(file);
+  });
 }
 
 function loadAccounts() {
@@ -506,14 +578,14 @@ async function syncProfileToSupabase() {
       nome: p.nome || '',
       role: p.role || 'user',
       trainer_id: p.trainer_id || null,
-      sexo: p.sexo || 'm',
-      nascimento: p.nascimento || { dia: 1, mes: 1, ano: 2000 },
-      idade: Number(p.idade) || 25,
-      altura: Number(p.altura) || 175,
-      altura_m: Number(p.altura_m) || 1.75,
-      peso: Number(p.peso) || 75,
-      atividade: Number(p.atividade) || 1.55,
-      objetivo: p.objetivo || 'manter',
+      sexo: p.sexo || null,
+      nascimento: p.nascimento || null,
+      idade: p.idade != null && p.idade !== '' ? Number(p.idade) : null,
+      altura: p.altura != null && p.altura !== '' ? Number(p.altura) : null,
+      altura_m: p.altura_m != null && p.altura_m !== '' ? Number(p.altura_m) : null,
+      peso: p.peso != null && p.peso !== '' ? Number(p.peso) : null,
+      atividade: p.atividade != null && p.atividade !== '' ? Number(p.atividade) : null,
+      objetivo: p.objetivo || null,
       meta_agua: waterGoal(),
       meta_calorias: kcalGoal(),
       pontuacao: totalPoints(),
@@ -553,6 +625,8 @@ async function fetchUserDataFromSupabase(userId, email) {
       aiRes,
       sportsRes,
       sportWorkoutsRes,
+      myClassesRes,
+      classWorkoutsRes,
     ] = await Promise.all([
       sb.from('profiles').select('*').eq('id', userId).maybeSingle(),
       sb.from('workouts').select('*, workout_exercises(*)').eq('user_id', userId).order('ordem', { ascending: true }),
@@ -564,6 +638,8 @@ async function fetchUserDataFromSupabase(userId, email) {
       sb.from('ai_settings').select('*').eq('id', 1).maybeSingle(),
       sb.from('sports_catalog').select('*').order('nome', { ascending: true }),
       sb.from('sport_workouts').select('*').or(`user_id.eq.${userId},user_id.is.null`).order('ordem', { ascending: true }),
+      sb.from('training_classes').select('*').order('created_at', { ascending: false }),
+      sb.from('class_workouts').select('*').order('ordem', { ascending: true }),
     ]);
 
     if (catalogRes.data && catalogRes.data.length) {
@@ -588,23 +664,48 @@ async function fetchUserDataFromSupabase(userId, email) {
         avatarUrl: pf.avatar_url || pf.notifications?.avatarUrl || '',
         esporte: pf.esporte || pf.notifications?.esporte || '',
         sportPlanEnabled: Boolean(pf.sport_plan_enabled ?? pf.notifications?.sportPlanEnabled ?? false),
-        nascimento: pf.nascimento || { dia: 1, mes: 1, ano: 2000 },
-        sexo: pf.sexo || 'm',
-        idade: Number(pf.idade) || 25,
-        altura: Number(pf.altura) || 175,
-        altura_m: Number(pf.altura_m) || 1.75,
-        peso: Number(pf.peso) || 75,
-        atividade: Number(pf.atividade) || 1.55,
-        objetivo: pf.objetivo || 'manter',
-        meta_agua: Number(pf.meta_agua) || 2650,
+        nascimento: pf.nascimento && pf.nascimento.dia && pf.nascimento.mes && pf.nascimento.ano ? pf.nascimento : null,
+        sexo: pf.sexo || '',
+        idade: pf.idade != null ? Number(pf.idade) : null,
+        altura: pf.altura != null ? Number(pf.altura) : null,
+        altura_m: pf.altura_m != null ? Number(pf.altura_m) : null,
+        peso: pf.peso != null ? Number(pf.peso) : null,
+        atividade: pf.atividade != null ? Number(pf.atividade) : null,
+        objetivo: pf.objetivo || '',
+        meta_agua: pf.meta_agua != null ? Number(pf.meta_agua) : null,
         pontuacao: Number(pf.pontuacao) || 0,
-        configurado: pf.configurado !== false,
+        configurado: Boolean(pf.configurado),
       };
       st.notifications = { ...st.notifications, ...(pf.notifications || {}) };
       st.trainingDays = Array.isArray(pf.training_days) ? pf.training_days : [1, 2, 3, 4, 5, 6];
       st.bestStreak = Number(pf.best_streak) || 0;
       st.lastWorkoutAt = Number(pf.last_workout_at) || 0;
       st.missedReasons = Array.isArray(pf.missed_reasons) ? pf.missed_reasons : [];
+    }
+    if (myClassesRes && !myClassesRes.error && Array.isArray(myClassesRes.data)) {
+      st.myClasses = myClassesRes.data.map(c => ({
+        id: c.id,
+        trainer_id: c.trainer_id,
+        nome: c.nome,
+        esporte: c.esporte || '',
+        descricao: c.descricao || '',
+      }));
+    }
+    if (classWorkoutsRes && !classWorkoutsRes.error && Array.isArray(classWorkoutsRes.data)) {
+      const cwMap = {};
+      classWorkoutsRes.data.forEach(cw => {
+        (cwMap[String(cw.class_id)] ||= []).push({
+          id: cw.id,
+          class_id: cw.class_id,
+          trainer_id: cw.trainer_id || null,
+          group_size: cw.group_size || '2',
+          nome: cw.nome,
+          foco: cw.foco || '',
+          descricao: cw.descricao || '',
+          itens: Array.isArray(cw.itens) ? cw.itens : [],
+        });
+      });
+      saveLocalClassWorkouts(cwMap);
     }
 
     st.workouts = (workoutsRes.data || []).map(w => ({
@@ -815,6 +916,27 @@ async function fetchAllProfilesForAdminOrTrainer() {
         })));
       }
 
+      const { data: allCW, error: cwErr } = await sb
+        .from('class_workouts')
+        .select('*')
+        .order('ordem', { ascending: true });
+      if (!cwErr && Array.isArray(allCW)) {
+        const cwMap = {};
+        allCW.forEach(cw => {
+          (cwMap[String(cw.class_id)] ||= []).push({
+            id: cw.id,
+            class_id: cw.class_id,
+            trainer_id: cw.trainer_id || null,
+            group_size: cw.group_size || '2',
+            nome: cw.nome,
+            foco: cw.foco || '',
+            descricao: cw.descricao || '',
+            itens: Array.isArray(cw.itens) ? cw.itens : [],
+          });
+        });
+        saveLocalClassWorkouts(cwMap);
+      }
+
       if (allProfilesList.length) return allProfilesList;
     } catch (e) { /* fallback local */ }
   }
@@ -826,9 +948,9 @@ async function fetchAllProfilesForAdminOrTrainer() {
     nome: a.nome || a.email.split('@')[0],
     role: a.role || 'user',
     trainer_id: a.trainer_id || null,
-    peso: a.peso || 75,
-    altura_m: a.altura_m || 1.75,
-    meta_agua: a.meta_agua || 2650,
+    peso: a.peso ?? null,
+    altura_m: a.altura_m ?? null,
+    meta_agua: a.meta_agua ?? null,
     pontuacao: a.pontuacao || 0,
   }));
 
@@ -845,6 +967,7 @@ async function fetchAllProfilesForAdminOrTrainer() {
   studentMeasuresMap = localMeasures;
   studentSportWorkoutsMap = localSW;
   trainerClasses = loadLocalClasses();
+  classWorkoutsMap = loadLocalClassWorkouts();
   return allProfilesList;
 }
 
@@ -855,19 +978,22 @@ const today = () => (S.log[dkey()] ||= EMPTY_DAY());
 const P = () => S.profile;
 function bmr() {
   const p = P();
-  return Math.round(10 * p.peso + 6.25 * p.altura - 5 * p.idade + (p.sexo === 'f' ? -161 : 5));
+  const peso = Number(p.peso) || 70;
+  const altura = Number(p.altura) || (p.altura_m ? Math.round(Number(p.altura_m) * 100) : 170);
+  const idade = Number(p.idade) || 25;
+  return Math.round(10 * peso + 6.25 * altura - 5 * idade + (p.sexo === 'f' ? -161 : 5));
 }
-const tdee = () => Math.round(bmr() * Number(P().atividade));
+const tdee = () => Math.round(bmr() * (Number(P().atividade) || 1.55));
 function kcalGoal() {
   const adj = { perder: -500, manter: 0, ganhar: 300 }[P().objetivo] || 0;
   return Math.max(P().sexo === 'f' ? 1200 : 1500, tdee() + adj);
 }
-const proteinGoal = () => Math.round(P().peso * (P().objetivo === 'manter' ? 1.6 : 2));
-const basalWaterGoal = () => Math.round((P().peso * 35) / 50) * 50;
+const proteinGoal = () => Math.round((Number(P().peso) || 70) * (P().objetivo === 'manter' ? 1.6 : 2));
+const basalWaterGoal = () => Math.round(((Number(P().peso) || 70) * 35) / 50) * 50;
 
 function workoutSweatWaterMl(min = 60, met = 5) {
   const intensityFactor = met >= 7.5 ? 0.15 : 0.12;
-  const raw = P().peso * intensityFactor * min;
+  const raw = (Number(P().peso) || 70) * intensityFactor * min;
   return Math.max(200, Math.round(raw / 50) * 50);
 }
 
@@ -925,7 +1051,12 @@ function totalPoints() {
   }).reduce((s, k) => s + score(k).total, 0);
 }
 
-function bmi() { const h = P().altura / 100; return P().peso / (h * h); }
+function bmi() {
+  const p = P();
+  const h = (Number(p.altura) || (p.altura_m ? Number(p.altura_m) * 100 : 0)) / 100;
+  const w = Number(p.peso) || 0;
+  return (h > 0 && w > 0) ? (w / (h * h)) : 0;
+}
 function bmiClass(v) {
   if (v < 18.5) return ['Abaixo do peso', 'c-water'];
   if (v < 25) return ['Peso normal', 'c-lime'];
@@ -1168,6 +1299,10 @@ function updateNavigationDots() {
   const trainPending = notif.workoutEnabled !== false && isTrainingDay(now) && !trained(k);
   const dotTreinos = $('#dot-treinos');
   if (dotTreinos) dotTreinos.style.display = trainPending ? 'inline-block' : 'none';
+
+  const myMissing = getStudentMissingInfo(S.profile, S.measures, S.workouts, S.sportWorkouts);
+  const dotMedidas = $('#dot-medidas');
+  if (dotMedidas) dotMedidas.style.display = myMissing.medidasMissing ? 'inline-block' : 'none';
 }
 
 // Na visão geral, exibe apenas o alerta crítico de 24h sem treino (se lembrete de treino estiver ativo)
@@ -1606,6 +1741,64 @@ function renderAlunos() {
       : (u.role === 'user' && String(u.trainer_id) === String(currentUserId))
   );
 
+  // 0. Se o Personal clicou em "Treinos" em uma Turma, exibe o editor de treinos da turma (2, 3, 4+ alunos)
+  if (editingClassWorkoutsId) {
+    const cls = trainerClasses.find(c => String(c.id) === String(editingClassWorkoutsId));
+    if (!cls) {
+      editingClassWorkoutsId = null;
+    } else {
+      const allCW = classWorkoutsMap[String(cls.id)] || [];
+      const sizeLabels = { '2': '2 alunos', '3': '3 alunos', '4+': '4 ou mais alunos' };
+      const activeSize = ['2', '3', '4+'].includes(selectedClassPresentCount) ? selectedClassPresentCount : '2';
+      const filteredCW = allCW.filter(w => w.group_size === activeSize);
+      const countBy = sz => allCW.filter(w => w.group_size === sz).length;
+
+      return `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <button type="button" class="btn ghost small" data-action="close-class-workouts">← Voltar para Meus Alunos</button>
+        <div class="note" style="margin:0">Turma: <b style="color:var(--text)">${esc(cls.nome)}</b>${cls.esporte ? ` · ${esc(cls.esporte)}` : ''}</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>${ICON.trophy} Treinos da Turma — ${esc(cls.nome)}</h2>
+            <p class="sub">Selecione quantos alunos estão presentes para listar os treinos pré-definidos ou cadastre novos treinos por quantidade de alunos.</p>
+          </div>
+          <button type="button" class="btn primary small" data-action="new-class-workout" data-id="${esc(cls.id)}">${ICON.plus}<span>Adicionar treino para turma</span></button>
+        </div>
+
+        <div class="top-tabs" role="tablist" aria-label="Quantidade de alunos presentes" style="margin:10px 0 16px">
+          <button type="button" class="top-tab ${activeSize === '2' ? 'active' : ''}" data-action="set-class-present-count" data-id="2">2 alunos (${countBy('2')})</button>
+          <button type="button" class="top-tab ${activeSize === '3' ? 'active' : ''}" data-action="set-class-present-count" data-id="3">3 alunos (${countBy('3')})</button>
+          <button type="button" class="top-tab ${activeSize === '4+' ? 'active' : ''}" data-action="set-class-present-count" data-id="4+">4 ou mais (${countBy('4+')})</button>
+        </div>
+
+        ${filteredCW.length ? `
+          <div style="display:grid;gap:10px">
+            ${filteredCW.map(cw => `
+              <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2);padding:14px">
+                <div>
+                  <div class="t"><span class="role-chip trainer" style="margin-right:6px">${sizeLabels[cw.group_size] || cw.group_size}</span><b>${esc(cw.nome)}</b> ${cw.foco ? `— <span style="color:var(--muted)">${esc(cw.foco)}</span>` : ''}</div>
+                  ${cw.descricao ? `<div class="m" style="margin-top:3px">${esc(cw.descricao)}</div>` : ''}
+                  <div class="m" style="margin-top:4px;color:var(--text)">
+                    ${(cw.itens || []).length
+                      ? cw.itens.map(it => `${esc(it.nome)} (${it.series}x ${esc(it.reps)})`).join(' · ')
+                      : 'Sem atividades detalhadas.'}
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button type="button" class="btn primary small" data-action="open-class-workout-exec" data-id="${esc(cw.id)}" data-class-id="${esc(cls.id)}">Começar →</button>
+                  <button type="button" class="btn ghost small" data-action="edit-class-workout" data-id="${esc(cw.id)}" data-class-id="${esc(cls.id)}">Editar</button>
+                  <button type="button" class="btn danger small" data-action="del-class-workout" data-id="${esc(cw.id)}" data-class-id="${esc(cls.id)}">Excluir</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>` : `<p class="empty">Nenhum treino pré-definido para <b>${sizeLabels[activeSize]}</b>. Clique em "Adicionar treino para turma".</p>`}
+      </div>`;
+    }
+  }
+
   // Se o Personal clicou em "Editar" em um aluno, exibe o editor estruturado daquele aluno
   if (editingStudentId) {
     const st = myStudents.find(u => String(u.id) === String(editingStudentId))
@@ -1615,11 +1808,13 @@ function renderAlunos() {
       editingStudentSection = null;
     } else {
       const stWorkouts = studentWorkoutsMap[String(st.id)] || [];
+      const stSportWorkoutsAll = studentSportWorkoutsMap[String(st.id)] || [];
       const stMeasures = [...(studentMeasuresMap[String(st.id)] || [])].sort((a, b) => b.data.localeCompare(a.data));
       const stName = st.nome || st.email || 'Aluno';
       const stSport = st.esporte || st.notifications?.esporte || '';
+      const missing = getStudentMissingInfo(st, stMeasures, stWorkouts, stSportWorkoutsAll);
 
-      // 1. Lista das 3 opções [Dados, Medidas, Treinos] (igual à lista de Configurações)
+      // 1. Lista das 3 opções [Dados, Medidas, Treinos] (com sinal branco quando houver campo em branco)
       if (!editingStudentSection) {
         return `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -1632,7 +1827,7 @@ function renderAlunos() {
             <div class="settings-item-left">
               <div class="settings-item-icon">${ICON.user}</div>
               <div>
-                <div class="settings-item-title">Dados</div>
+                <div class="settings-item-title" style="display:flex;align-items:center;gap:8px">Dados ${missing.dadosMissing ? '<span class="pending-dot" title="Dados incompletos"></span>' : ''}</div>
                 <div class="settings-item-sub">Nome, idade, sexo, altura, peso, objetivo e esporte${stSport ? ` · Esporte: ${esc(stSport)}` : ''}</div>
               </div>
             </div>
@@ -1643,7 +1838,7 @@ function renderAlunos() {
             <div class="settings-item-left">
               <div class="settings-item-icon">${ICON.rulerInline}</div>
               <div>
-                <div class="settings-item-title">Medidas</div>
+                <div class="settings-item-title" style="display:flex;align-items:center;gap:8px">Medidas ${missing.medidasMissing ? '<span class="pending-dot" title="Medidas em branco"></span>' : ''}</div>
                 <div class="settings-item-sub">Registrar e visualizar todas as medidas corporais · ${stMeasures.length} ${stMeasures.length === 1 ? 'registro' : 'registros'}</div>
               </div>
             </div>
@@ -1654,7 +1849,7 @@ function renderAlunos() {
             <div class="settings-item-left">
               <div class="settings-item-icon">${ICON.dumbbellInline}</div>
               <div>
-                <div class="settings-item-title">Treinos</div>
+                <div class="settings-item-title" style="display:flex;align-items:center;gap:8px">Treinos ${missing.treinosMissing ? '<span class="pending-dot" title="Treinos em branco"></span>' : ''}</div>
                 <div class="settings-item-sub">Acrescentar, editar e excluir treinos do aluno · ${stWorkouts.length} ${stWorkouts.length === 1 ? 'ficha' : 'fichas'}</div>
               </div>
             </div>
@@ -1670,13 +1865,15 @@ function renderAlunos() {
         <span class="note" style="margin:0">${esc(stName)} · <b style="color:var(--text)">${sectionLabels[editingStudentSection]}</b></span>
       </div>`;
 
-      // 2. Seção DADOS (Nome, Idade/Nascimento, Sexo, Altura, Peso, Atividade, Objetivo, Esporte)
+      // 2. Seção DADOS (sem preenchimento automático — campos vazios ficam em branco!)
       if (editingStudentSection === 'dados') {
-        const dob = st.nascimento || { dia: 1, mes: 1, ano: 2000 };
-        const idade = Number(st.idade) || calcAgeFromDOB(dob.dia, dob.mes, dob.ano) || 25;
-        const alturaM = (Number(st.altura_m) || +(Number(st.altura || 175) / 100).toFixed(2)).toFixed(2);
+        const dob = st.nascimento && st.nascimento.dia && st.nascimento.mes && st.nascimento.ano ? st.nascimento : null;
+        const idade = st.idade != null ? Number(st.idade) : (dob ? calcAgeFromDOB(dob.dia, dob.mes, dob.ano) : null);
+        const alturaM = st.altura_m != null && st.altura_m !== ''
+          ? Number(st.altura_m).toFixed(2)
+          : (st.altura != null && st.altura !== '' ? (Number(st.altura) / 100).toFixed(2) : '');
+        const pesoVal = st.peso != null && st.peso !== '' ? Number(st.peso) : '';
         const sortedSports = sortSports(sportsList);
-        // Garante que o esporte atual do aluno apareça selecionado mesmo que tenha sido personalizado
         const sportOptions = [...sortedSports];
         if (stSport && !sportOptions.some(x => x.nome.toLowerCase() === stSport.toLowerCase())) {
           sportOptions.push({ id: 'custom-current', nome: stSport });
@@ -1692,49 +1889,53 @@ function renderAlunos() {
             <input type="hidden" name="student_id" value="${esc(st.id)}" />
             <label class="field">
               <span>Nome completo</span>
-              <input name="nome" type="text" value="${esc(st.nome || '')}" required />
+              <input name="nome" type="text" value="${esc(st.nome || '')}" placeholder="Nome completo" required />
             </label>
             <div class="field">
-              <span>Data de nascimento (Dia / Mês / Ano) — ${idade} anos</span>
+              <span>Data de nascimento (Dia / Mês / Ano)${idade != null ? ` — ${idade} anos` : ''}</span>
               <div class="dob-row">
-                <input name="dia" type="number" min="1" max="31" value="${dob.dia || 1}" required aria-label="Dia" />
+                <input name="dia" type="number" min="1" max="31" value="${dob ? dob.dia : ''}" placeholder="Dia" required aria-label="Dia" />
                 <select name="mes" required aria-label="Mês">
+                  <option value="">Mês</option>
                   ${['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez']
-                    .map((m, idx) => `<option value="${idx + 1}" ${+(dob.mes || 1) === idx + 1 ? 'selected' : ''}>${pad(idx + 1)} · ${m}</option>`).join('')}
+                    .map((m, idx) => `<option value="${idx + 1}" ${dob && +dob.mes === idx + 1 ? 'selected' : ''}>${pad(idx + 1)} · ${m}</option>`).join('')}
                 </select>
-                <input name="ano" type="number" min="1920" max="2020" value="${dob.ano || 2000}" required aria-label="Ano" />
+                <input name="ano" type="number" min="1920" max="2020" value="${dob ? dob.ano : ''}" placeholder="Ano" required aria-label="Ano" />
               </div>
             </div>
             <div class="row">
               <label class="field">
                 <span>Sexo</span>
-                <select name="sexo">
-                  <option value="m" ${(st.sexo || 'm') === 'm' ? 'selected' : ''}>Masculino</option>
+                <select name="sexo" required>
+                  <option value="">— Selecione —</option>
+                  <option value="m" ${st.sexo === 'm' ? 'selected' : ''}>Masculino</option>
                   <option value="f" ${st.sexo === 'f' ? 'selected' : ''}>Feminino</option>
                 </select>
               </label>
               <label class="field">
                 <span>Altura (m)</span>
-                <input name="altura_m" type="number" step="0.01" min="1.00" max="2.50" value="${alturaM}" required />
+                <input name="altura_m" type="number" step="0.01" min="1.00" max="2.50" value="${alturaM}" placeholder="Ex.: 1.75" required />
               </label>
               <label class="field">
                 <span>Peso (kg)</span>
-                <input name="peso" type="number" step="0.1" min="25" max="300" value="${Number(st.peso) || 75}" required />
+                <input name="peso" type="number" step="0.1" min="25" max="300" value="${pesoVal}" placeholder="Ex.: 72.5" required />
               </label>
             </div>
             <div class="row-2">
               <label class="field">
                 <span>Nível de atividade</span>
-                <select name="atividade">
+                <select name="atividade" required>
+                  <option value="">— Selecione —</option>
                   ${[[1.2, 'Sedentário (pouco ou nenhum exercício)'], [1.375, 'Leve (1–3 treinos/sem)'], [1.55, 'Moderado (3–5 treinos/sem)'], [1.725, 'Intenso (6–7 treinos/sem)'], [1.9, 'Atleta (treino 2× ao dia)']]
-                    .map(([val, t]) => `<option value="${val}" ${Number(st.atividade || 1.55) === val ? 'selected' : ''}>${t}</option>`).join('')}
+                    .map(([val, t]) => `<option value="${val}" ${st.atividade != null && Number(st.atividade) === val ? 'selected' : ''}>${t}</option>`).join('')}
                 </select>
               </label>
               <label class="field">
                 <span>Objetivo</span>
-                <select name="objetivo">
+                <select name="objetivo" required>
+                  <option value="">— Selecione —</option>
                   <option value="perder" ${st.objetivo === 'perder' ? 'selected' : ''}>Perder peso</option>
-                  <option value="manter" ${(st.objetivo || 'manter') === 'manter' ? 'selected' : ''}>Manter o peso</option>
+                  <option value="manter" ${st.objetivo === 'manter' ? 'selected' : ''}>Manter o peso</option>
                   <option value="ganhar" ${st.objetivo === 'ganhar' ? 'selected' : ''}>Ganhar massa</option>
                 </select>
               </label>
@@ -1753,7 +1954,7 @@ function renderAlunos() {
         </div>`;
       }
 
-      // 3. Seção MEDIDAS (Todas as medidas do aluno: registrar + histórico com diferenças + remover)
+      // 3. Seção MEDIDAS (sem preenchimento automático)
       if (editingStudentSection === 'medidas') {
         const fields = [['peso', 'Peso', 'kg'], ['cintura', 'Cintura', 'cm'], ['quadril', 'Quadril', 'cm'], ['peito', 'Peito', 'cm'], ['braco', 'Braço', 'cm'], ['coxa', 'Coxa', 'cm'], ['gordura', '% Gordura', '%']];
         const cell = (m, i, f) => {
@@ -1775,7 +1976,7 @@ function renderAlunos() {
           <form class="form" data-form="student-measure">
             <input type="hidden" name="student_id" value="${esc(st.id)}" />
             <label class="field"><span>Data da avaliação</span><input name="data" type="date" value="${dkey()}" max="${dkey()}" required /></label>
-            <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" type="number" step="0.1" min="0" max="400" ${f === 'peso' ? `value="${Number(st.peso) || 75}"` : ''} /></label>`).join('')}</div>
+            <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" type="number" step="0.1" min="0" max="400" placeholder="—" /></label>`).join('')}</div>
             <div><button type="submit" class="btn body">${ICON.plus}<span>Salvar medidas do aluno</span></button></div>
           </form>
         </div>
@@ -1791,7 +1992,6 @@ function renderAlunos() {
       }
 
       // 4. Seção TREINOS (Top Tabs: Resumo Geral | Treinos Físicos | Treinos Esportivos)
-      const stSportWorkoutsAll = studentSportWorkoutsMap[String(st.id)] || [];
       const stSportWorkouts = stSport
         ? stSportWorkoutsAll.filter(sw => !sw.esporte || sw.esporte.toLowerCase() === stSport.toLowerCase())
         : stSportWorkoutsAll;
@@ -2041,6 +2241,7 @@ function renderAlunos() {
             ${members.length ? `<div class="member-pills">${members.map(m => `<span class="member-pill">${esc(m.nome || m.email)}</span>`).join('')}</div>` : ''}
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn primary small" data-action="open-class-workouts" data-id="${esc(cls.id)}">Editar Treinos</button>
             <button type="button" class="btn ghost small" data-action="edit-class" data-id="${esc(cls.id)}">Editar</button>
             <button type="button" class="btn danger small" data-action="del-class" data-id="${esc(cls.id)}">Excluir</button>
           </div>
@@ -2071,14 +2272,22 @@ function renderAlunos() {
       <div style="display:grid;gap:12px;margin-top:8px">
         ${myStudents.map(st => {
           const stWorkouts = studentWorkoutsMap[String(st.id)] || [];
+          const stMeasures = studentMeasuresMap[String(st.id)] || [];
+          const stSportWorkouts = studentSportWorkoutsMap[String(st.id)] || [];
           const stSport = st.esporte || st.notifications?.esporte || '';
+          const missing = getStudentMissingInfo(st, stMeasures, stWorkouts, stSportWorkouts);
+          const pesoTxt = st.peso != null && st.peso !== '' ? `${st.peso} kg` : 'Peso —';
+          const altTxt = st.altura_m != null && st.altura_m !== '' ? `${st.altura_m} m` : 'Altura —';
           return `
           <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2);padding:14px 16px">
             <div>
               <div class="plan-name" style="font-size:1.05rem">${esc(st.nome || 'Aluno')} <span class="role-chip user">Aluno</span>${stSport ? ` <span class="role-chip">${esc(stSport)}</span>` : ''}</div>
-              <div class="plan-focus">${esc(st.email || '')} · ${st.peso || 75} kg · ${st.altura_m || 1.75} m · ${stWorkouts.length} ${stWorkouts.length === 1 ? 'treino' : 'treinos'} · <b class="c-lime">${fmt(st.pontuacao || 0)} pts</b></div>
+              <div class="plan-focus">${esc(st.email || '')} · ${pesoTxt} · ${altTxt} · ${stWorkouts.length} ${stWorkouts.length === 1 ? 'treino' : 'treinos'} · <b class="c-lime">${fmt(st.pontuacao || 0)} pts</b></div>
             </div>
-            <button type="button" class="btn primary small" data-action="open-student-editor" data-id="${esc(st.id)}">Editar</button>
+            <div style="display:flex;align-items:center;gap:8px">
+              ${missing.anyMissing ? '<span class="pending-dot" title="Existem dados, medidas ou treinos em branco"></span>' : ''}
+              <button type="button" class="btn primary small" data-action="open-student-editor" data-id="${esc(st.id)}">Editar</button>
+            </div>
           </div>`;
         }).join('')}
       </div>` : '<p class="empty">Você ainda não cadastrou nenhum aluno. Clique em "Registrar Novo Aluno" para cadastrar o primeiro.</p>'}
@@ -2165,71 +2374,183 @@ function renderInicio() {
   </div>`;
 }
 
-/* ---------- Tela: Treinos (Com Formulário Série por Série — Calendário movido para Metas) ---------- */
+/* ---------- Tela: Treinos (Cronômetro ao vivo + Foto de Início e Foto de Encerramento) ---------- */
 function startWorkoutExecution(workoutId) {
   const w = S.workouts.find(x => String(x.id) === String(workoutId));
   if (!w) return;
   const sets = {};
-  w.exercicios.forEach((ex, exIdx) => {
+  (w.exercicios || []).forEach((ex, exIdx) => {
     const count = Math.max(1, Number(ex.series) || 1);
     sets[exIdx] = Array.from({ length: count }, () => ({
-      reps: String(ex.reps || '10'),
-      carga: String(ex.carga || '').replace(/kg/i, '').trim(),
-      done: true,
+      reps: '',
+      carga: '',
+      done: false,
     }));
   });
-  activeExecution = { workoutId: w.id, min: 60, tipo: 'musculacao', sets };
+  activeExecution = {
+    kind: 'workout',
+    workoutId: w.id,
+    classId: null,
+    presentCount: '',
+    nome: w.nome,
+    foco: w.foco || '',
+    tipo: 'musculacao',
+    phase: 'pre-start',
+    startedAt: null,
+    startPhotoUrl: '',
+    endPhotoUrl: '',
+    exercicios: w.exercicios || [],
+    sets,
+    items: [],
+  };
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function startClassWorkoutExecution(classId, classWorkoutId) {
+  const list = classWorkoutsMap[String(classId)] || [];
+  const cw = list.find(x => String(x.id) === String(classWorkoutId));
+  if (!cw) return toast('Treino da turma não encontrado.');
+  const cls = (S.myClasses || []).find(c => String(c.id) === String(classId))
+    || trainerClasses.find(c => String(c.id) === String(classId));
+  activeExecution = {
+    kind: 'class',
+    workoutId: cw.id,
+    classId: String(classId),
+    presentCount: cw.group_size || selectedClassPresentCount || '2',
+    nome: `${cls ? `${cls.nome} · ` : ''}${cw.nome}`,
+    foco: cw.foco || (cls?.esporte || 'Treino em Grupo'),
+    descricao: cw.descricao || '',
+    tipo: 'hiit',
+    phase: 'pre-start',
+    startedAt: null,
+    startPhotoUrl: '',
+    endPhotoUrl: '',
+    exercicios: [],
+    sets: {},
+    items: (cw.itens || []).map(it => ({ ...it, done: false })),
+  };
+  if (route !== 'treinos') {
+    route = 'treinos';
+    location.hash = '#/app/treinos';
+  }
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function startSportWorkoutExecution(sportWorkoutId) {
+  const sw = (S.sportWorkouts || []).find(x => String(x.id) === String(sportWorkoutId));
+  if (!sw) return;
+  activeExecution = {
+    kind: 'sport',
+    workoutId: sw.id,
+    classId: null,
+    presentCount: '',
+    nome: sw.nome,
+    foco: sw.foco || sw.esporte || 'Treino Esportivo',
+    descricao: sw.descricao || '',
+    tipo: 'hiit',
+    phase: 'pre-start',
+    startedAt: null,
+    startPhotoUrl: '',
+    endPhotoUrl: '',
+    exercicios: [],
+    sets: {},
+    items: (sw.itens || []).map(it => ({ ...it, done: false })),
+  };
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function renderExecutionView() {
-  const w = S.workouts.find(x => String(x.id) === String(activeExecution?.workoutId));
-  if (!w) { activeExecution = null; return ''; }
-  const sweatMl = workoutSweatWaterMl(activeExecution.min || 60, ACTIVITIES[activeExecution.tipo]?.met || 5);
-  const per15Min = Math.round(sweatMl / Math.max(1, (activeExecution.min || 60) / 15));
+  if (!activeExecution) return '';
+  const ex = activeExecution;
+
+  // FASE 1: Pré-início — exige foto inicial obrigatória antes de começar o cronômetro
+  if (ex.phase !== 'running') {
+    return `
+    <div class="exec-screen" id="exec-screen">
+      <div class="card-head">
+        <div>
+          <p class="eyebrow" style="color:var(--lime)">Preparação para começar o treino</p>
+          <h2>${esc(ex.nome)}${ex.foco ? ` — ${esc(ex.foco)}` : ''}</h2>
+        </div>
+        <button type="button" class="btn ghost small" data-action="cancel-execution">← Voltar</button>
+      </div>
+
+      ${ex.descricao ? `<p class="sub" style="margin:0">${esc(ex.descricao)}</p>` : ''}
+
+      <div class="photo-capture-box">
+        <div>
+          <h3 style="margin:0;font-size:1rem">Foto obrigatória de início do treino</h3>
+          <p class="note" style="margin:4px 0 0">Tire ou selecione uma foto para liberar o início do treino e disparar o cronômetro segundo a segundo.</p>
+        </div>
+        ${ex.startPhotoUrl ? `<img src="${esc(ex.startPhotoUrl)}" alt="Foto de início do treino" class="photo-preview-img" />` : ''}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="btn ghost small" style="cursor:pointer">
+            <span>${ex.startPhotoUrl ? 'Trocar foto de início' : 'Tirar / Enviar foto de início'}</span>
+            <input type="file" id="exec-start-photo-input" accept="image/*" capture="environment" style="display:none" />
+          </label>
+          <button type="button" class="btn primary" data-action="begin-workout-timer" ${ex.startPhotoUrl ? '' : 'disabled'}>
+            ${ICON.clock}<span>Começar Treino Agora</span>
+          </button>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // FASE 2: Treino em andamento — cronômetro segundo a segundo + foto obrigatória no final
+  const elapsedMs = ex.startedAt ? (Date.now() - ex.startedAt) : 0;
+  const estMin = Math.max(15, Math.ceil(elapsedMs / 60000));
+  const sweatMl = workoutSweatWaterMl(estMin, ACTIVITIES[ex.tipo]?.met || 5);
+  const per15Min = Math.round(sweatMl / Math.max(1, estMin / 15));
 
   return `
   <div class="exec-screen" id="exec-screen">
     <div class="card-head">
       <div>
-        <p class="eyebrow" style="color:var(--lime)">Executando treino · Preencha Repetições e Carga de cada série</p>
-        <h2>${esc(w.nome)} — ${esc(w.foco)}</h2>
+        <p class="eyebrow" style="color:var(--lime)">Treino em andamento</p>
+        <h2>${esc(ex.nome)}${ex.foco ? ` — ${esc(ex.foco)}` : ''}</h2>
       </div>
-      <button type="button" class="btn ghost small" data-action="cancel-execution">← Voltar aos treinos</button>
+      <button type="button" class="btn ghost small" data-action="cancel-execution">Cancelar</button>
+    </div>
+
+    <div class="exec-stopwatch-bar">
+      <div>
+        <div class="eyebrow" style="margin:0">Tempo de treino</div>
+        <div class="exec-stopwatch" id="exec-stopwatch">${formatStopwatch(elapsedMs)}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px">
+        ${ex.startPhotoUrl ? `<img src="${esc(ex.startPhotoUrl)}" alt="Início" style="width:44px;height:44px;object-fit:cover;border-radius:10px;border:1px solid var(--line)" title="Foto de início registrada" />` : ''}
+        <span class="role-chip user">Iniciado</span>
+      </div>
     </div>
 
     <div class="sweat-box">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
         <div>
-          <b class="c-water">${ICON.dropInline} Hidratação durante este treino: ~${fmt(sweatMl)} ml</b>
-          <p class="note" style="margin:2px 0 0">Para repor o suor, beba cerca de <b>${fmt(per15Min)} ml a cada 15 min</b> de treino.</p>
+          <b class="c-water">${ICON.dropInline} Hidratação durante o treino</b>
+          <p class="note" style="margin:2px 0 0">Beba cerca de <b>${fmt(per15Min)} ml a cada 15 min</b> durante o exercício.</p>
         </div>
         <button type="button" class="btn water small" data-action="add-workout-water" data-id="${per15Min}">+ Beber ${per15Min} ml no treino</button>
       </div>
     </div>
 
     <form class="form" id="exec-workout-form" data-form="exec-workout">
-      <div class="row-2">
-        <label class="field">
-          <span>Modalidade</span>
-          <select name="tipo" id="exec-tipo">
-            ${Object.entries(ACTIVITIES).map(([id, a]) => `<option value="${id}" ${activeExecution.tipo === id ? 'selected' : ''}>${a.nome}</option>`).join('')}
-          </select>
-        </label>
-        <label class="field">
-          <span>Duração do treino (min)</span>
-          <input name="min" id="exec-min" type="number" min="5" max="600" value="${activeExecution.min}" required />
-        </label>
-      </div>
+      <label class="field">
+        <span>Modalidade</span>
+        <select name="tipo" id="exec-tipo">
+          ${Object.entries(ACTIVITIES).map(([id, a]) => `<option value="${id}" ${ex.tipo === id ? 'selected' : ''}>${a.nome}</option>`).join('')}
+        </select>
+      </label>
 
-      ${w.exercicios.map((ex, exIdx) => {
-        const exSets = activeExecution.sets[exIdx] || [];
+      ${ex.kind === 'workout' ? (ex.exercicios || []).map((item, exIdx) => {
+        const exSets = ex.sets[exIdx] || [];
         return `
         <div class="exec-ex-card" data-ex-idx="${exIdx}">
           <div class="exec-ex-head">
-            <div class="exec-ex-title">${exIdx + 1}. ${esc(ex.nome)}</div>
-            <div class="exec-ex-meta">${exSets.length} ${exSets.length === 1 ? 'série' : 'séries'} · Meta: ${esc(ex.reps)} reps</div>
+            <div class="exec-ex-title">${exIdx + 1}. ${esc(item.nome)}</div>
+            <div class="exec-ex-meta">${exSets.length} ${exSets.length === 1 ? 'série' : 'séries'}${item.reps ? ` · Meta: ${esc(item.reps)}` : ''}</div>
           </div>
           <div class="sets-table-head">
             <span>Série</span>
@@ -2240,17 +2561,44 @@ function renderExecutionView() {
           ${exSets.map((s, sIdx) => `
             <div class="set-row ${s.done ? 'done' : ''}" data-ex="${exIdx}" data-set="${sIdx}">
               <div class="set-badge">${sIdx + 1}ª</div>
-              <input type="text" inputmode="numeric" name="reps-${exIdx}-${sIdx}" value="${esc(s.reps)}" placeholder="Reps" aria-label="Repetições da ${sIdx + 1}ª série" required />
-              <input type="text" inputmode="decimal" name="carga-${exIdx}-${sIdx}" value="${esc(s.carga)}" placeholder="Ex: 20kg" aria-label="Carga da ${sIdx + 1}ª série" />
+              <input type="text" inputmode="numeric" name="reps-${exIdx}-${sIdx}" value="${esc(s.reps)}" placeholder="${esc(item.reps || 'Reps')}" aria-label="Repetições da ${sIdx + 1}ª série" />
+              <input type="text" inputmode="decimal" name="carga-${exIdx}-${sIdx}" value="${esc(s.carga)}" placeholder="Carga (kg)" aria-label="Carga da ${sIdx + 1}ª série" />
               <button type="button" class="set-check" data-action="toggle-set-done" data-ex="${exIdx}" data-set="${sIdx}" title="Marcar série concluída">${ICON.check}</button>
             </div>
           `).join('')}
         </div>`;
-      }).join('')}
+      }).join('') : `
+      <div class="card" style="background:var(--bg-2)">
+        <h3 style="margin:0 0 8px;font-size:1rem">Atividades do Treino</h3>
+        ${ex.items.length ? `
+          <div style="display:grid;gap:8px">
+            ${ex.items.map((it, idx) => `
+              <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--surface)">
+                <div>
+                  <div class="t">${idx + 1}. ${esc(it.nome)}</div>
+                  <div class="m">${it.series} ${Number(it.series) === 1 ? 'bloco' : 'blocos'}${it.reps ? ` · Meta: ${esc(it.reps)}` : ''}</div>
+                </div>
+                <button type="button" class="set-check ${it.done ? 'done' : ''}" style="${it.done ? 'background:var(--lime);color:var(--lime-ink)' : ''}" data-action="toggle-item-done" data-id="${idx}" title="Marcar concluído">${ICON.check}</button>
+              </div>
+            `).join('')}
+          </div>` : '<p class="empty" style="padding:8px 0">Execute o treino conforme orientação do treinador.</p>'}
+      </div>`}
 
-      <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px">
-        <button type="button" class="btn ghost" data-action="cancel-execution">Cancelar</button>
-        <button type="submit" class="btn primary" id="finish-exec-btn">${ICON.check}<span>Finalizar e salvar treino</span></button>
+      <div class="photo-capture-box">
+        <div>
+          <h3 style="margin:0;font-size:1rem">Foto obrigatória de encerramento do treino</h3>
+          <p class="note" style="margin:4px 0 0">Envie a foto final para fechar o treino e salvar o tempo registrado no cronômetro.</p>
+        </div>
+        ${ex.endPhotoUrl ? `<img src="${esc(ex.endPhotoUrl)}" alt="Foto final do treino" class="photo-preview-img" />` : ''}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <label class="btn ghost small" style="cursor:pointer">
+            <span>${ex.endPhotoUrl ? 'Trocar foto final' : 'Tirar / Enviar foto final'}</span>
+            <input type="file" id="exec-end-photo-input" accept="image/*" capture="environment" style="display:none" />
+          </label>
+          <button type="submit" class="btn primary" id="finish-exec-btn" ${ex.endPhotoUrl ? '' : 'disabled'}>
+            ${ICON.check}<span>Finalizar e fechar treino</span>
+          </button>
+        </div>
       </div>
     </form>
   </div>`;
@@ -2271,14 +2619,62 @@ function renderTreinos() {
     ? allMySportW.filter(sw => !sw.esporte || sw.esporte.toLowerCase() === mySport.toLowerCase())
     : allMySportW;
 
+  // Turmas das quais o usuário participa (ou todas do Personal)
+  const myClassesList = (S.myClasses && S.myClasses.length)
+    ? S.myClasses
+    : trainerClasses.filter(c => (c.member_ids || []).includes(String(currentUserId)));
+
+  const classSectionCard = (() => {
+    if (!myClassesList.length) return '';
+    const activeCls = myClassesList.find(c => String(c.id) === String(studentSelectedClassId)) || myClassesList[0];
+    const allCW = classWorkoutsMap[String(activeCls.id)] || [];
+    const activeSize = ['2', '3', '4+'].includes(selectedClassPresentCount) ? selectedClassPresentCount : '2';
+    const filteredCW = allCW.filter(w => w.group_size === activeSize);
+    const sizeLabels = { '2': '2 alunos', '3': '3 alunos', '4+': '4 ou mais alunos' };
+
+    return `
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>${ICON.users} Treino da Turma · ${esc(activeCls.nome)}</h2>
+          <p class="sub">Selecione quantos alunos estão presentes agora para listar os treinos pré-definidos pelo treinador.</p>
+        </div>
+        ${myClassesList.length > 1 ? `
+          <select data-action="select-student-class" style="width:auto;min-width:150px;padding:6px 10px;font-size:.82rem">
+            ${myClassesList.map(c => `<option value="${esc(c.id)}" ${String(c.id) === String(activeCls.id) ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}
+          </select>` : ''}
+      </div>
+
+      <div class="top-tabs" role="tablist" aria-label="Alunos presentes" style="margin:8px 0 14px">
+        <button type="button" class="top-tab ${activeSize === '2' ? 'active' : ''}" data-action="set-class-present-count" data-id="2">2 alunos</button>
+        <button type="button" class="top-tab ${activeSize === '3' ? 'active' : ''}" data-action="set-class-present-count" data-id="3">3 alunos</button>
+        <button type="button" class="top-tab ${activeSize === '4+' ? 'active' : ''}" data-action="set-class-present-count" data-id="4+">4 ou mais</button>
+      </div>
+
+      ${filteredCW.length ? `
+        <div style="display:grid;gap:10px">
+          ${filteredCW.map(cw => `
+            <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2);padding:14px">
+              <div>
+                <div class="t"><span class="role-chip trainer" style="margin-right:6px">${sizeLabels[cw.group_size] || cw.group_size}</span><b>${esc(cw.nome)}</b>${cw.foco ? ` — <span style="color:var(--muted)">${esc(cw.foco)}</span>` : ''}</div>
+                ${cw.descricao ? `<div class="m" style="margin-top:3px">${esc(cw.descricao)}</div>` : ''}
+                ${(cw.itens || []).length ? `<div class="m" style="margin-top:4px;color:var(--text)">${cw.itens.map(it => `${esc(it.nome)} (${it.series}x ${esc(it.reps)})`).join(' · ')}</div>` : ''}
+              </div>
+              <button type="button" class="btn primary small" data-action="open-class-workout-exec" data-id="${esc(cw.id)}" data-class-id="${esc(activeCls.id)}">Começar →</button>
+            </div>
+          `).join('')}
+        </div>` : `<p class="empty">Nenhum treino cadastrado para <b>${sizeLabels[activeSize]}</b> nesta turma.</p>`}
+    </div>`;
+  })();
+
   const physicalCard = `
   <div class="card">
     <div class="card-head">
       <div>
         <h2>${ICON.dumbbellInline} ${sportEnabled ? 'Treinos Físicos' : 'Meus treinos'}</h2>
         <p class="sub">${canManageWorkouts
-          ? 'Toque em um treino para abrir a ficha e preencher as <b>Repetições e Carga</b> de cada série.'
-          : 'Planos prescritos pelo seu Personal Trainer. Toque em um treino para abrir e registrar suas séries.'}</p>
+          ? 'Toque em um treino para começar o cronômetro e registrar suas séries.'
+          : 'Planos prescritos pelo seu Personal Trainer. Toque em um treino para começar.'}</p>
       </div>
       ${canManageWorkouts ? `
       <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -2293,7 +2689,7 @@ function renderTreinos() {
             <div class="plan-name">${esc(w.nome)} ${w.gerado_por_ia ? '<span class="role-chip admin">IA</span>' : ''}</div>
             <div class="plan-focus">${esc(w.foco)} · ${w.exercicios.length} exercícios (${sum(w.exercicios, e => e.series)} séries no total)</div>
           </div>
-          <button type="button" class="btn primary small" data-action="open-workout-exec" data-id="${w.id}">Abrir e treinar →</button>
+          <button type="button" class="btn primary small" data-action="open-workout-exec" data-id="${w.id}">Começar →</button>
         </div>
         ${canManageWorkouts ? `
         <div class="plan-actions">
@@ -2311,17 +2707,17 @@ function renderTreinos() {
       <li class="item">
         <div>
           <div class="t">${esc(s.nome)}</div>
-          <div class="m">${ACTIVITIES[s.tipo]?.nome || 'Treino'} · ${s.min} min · ${s.hora}</div>
+          <div class="m">${ACTIVITIES[s.tipo]?.nome || 'Treino'} · ${s.durationSec ? formatStopwatch(s.durationSec * 1000) : `${s.min} min`} · ${s.hora}</div>
           ${s.detalhes?.length ? `<div class="m" style="margin-top:4px;color:var(--text)">${s.detalhes.map(d => `${esc(d.nome)}: ${d.series.map(sr => `${esc(sr.reps)}x${esc(sr.carga || '0')}kg`).join(', ')}`).join(' · ')}</div>` : ''}
         </div>
         <div class="val">${fmt(s.kcal)} kcal</div>
         ${del('del-session', s.id)}
-      </li>`).join('')}</ul>` : '<p class="empty">Toque em "Abrir e treinar" em um dos seus treinos para preencher suas séries.</p>'}
+      </li>`).join('')}</ul>` : '<p class="empty">Toque em "Começar" em um dos seus treinos para iniciar o cronômetro.</p>'}
   </div>`;
 
-  // Se o Personal NÃO habilitou Treinos Esportivos, exibe a tela padrão de Treinos Físicos
+  // Se o Personal NÃO habilitou Treinos Esportivos, exibe Treinos Físicos + Turma (se houver) + Concluídos hoje
   if (!sportEnabled) {
-    return `${physicalCard}${completedTodayCard}`;
+    return `${physicalCard}${classSectionCard}${completedTodayCard}`;
   }
 
   // Quando habilitado pelo Personal: exibe Top Tabs (Resumo Geral | Treinos Físicos | Treinos Esportivos)
@@ -2345,6 +2741,7 @@ function renderTreinos() {
                 ${sw.foco ? `<div class="plan-focus">${esc(sw.foco)}</div>` : ''}
                 ${sw.descricao ? `<p class="note" style="margin:6px 0 0">${esc(sw.descricao)}</p>` : ''}
               </div>
+              <button type="button" class="btn primary small" data-action="open-sport-workout-exec" data-id="${esc(sw.id)}">Começar →</button>
             </div>
             ${(sw.itens || []).length ? `
               <ul class="list" style="margin-top:10px">
@@ -2352,13 +2749,14 @@ function renderTreinos() {
                   <li class="item" style="background:var(--bg-2)">
                     <div>
                       <div class="t">${idx + 1}. ${esc(it.nome)}</div>
-                      <div class="m">${it.series} ${Number(it.series) === 1 ? 'bloco' : 'blocos'} · Meta: ${esc(it.reps)}</div>
+                      <div class="m">${it.series} ${Number(it.series) === 1 ? 'bloco' : 'blocos'}${it.reps ? ` · Meta: ${esc(it.reps)}` : ''}</div>
                     </div>
                   </li>`).join('')}
               </ul>` : ''}
           </div>`).join('')}
       </div>` : `<p class="empty">Nenhum treino esportivo${mySport ? ` de ${esc(mySport)}` : ''} cadastrado pelo seu Personal Trainer ainda.</p>`}
-  </div>`;
+  </div>
+  ${classSectionCard}`;
 
   const resumoView = `
   <div class="nutri-summary-grid">
@@ -2380,6 +2778,7 @@ function renderTreinos() {
       <div style="margin-top:4px"><button type="button" class="btn water small" data-action="set-my-training-tab" data-id="esportivo">Abrir Esportivos →</button></div>
     </div>
   </div>
+  ${classSectionCard}
   ${completedTodayCard}`;
 
   return `
@@ -2823,13 +3222,14 @@ function renderConfiguracoes() {
 
 /* ---------- Tela: Medidas ---------- */
 function renderMedidas() {
-  const p = P(), v = bmi(), [cls, color] = bmiClass(v);
-  const pinPos = clamp01((v - 15) / (40 - 15)) * 100;
+  const p = P(), v = bmi(), [cls, color] = v ? bmiClass(v) : ['Aguardando dados', ''];
+  const pinPos = v ? clamp01((v - 15) / (40 - 15)) * 100 : 0;
   const ms = [...S.measures].sort((a, b) => b.data.localeCompare(a.data));
   const last = ms[0] || {};
   const rcq = last.cintura && last.quadril ? (last.cintura / last.quadril).toFixed(2).replace('.', ',') : '—';
-  const dob = p.nascimento || { dia: 1, mes: 1, ano: 2000 };
-  const alturaM = (p.altura_m || +(p.altura / 100).toFixed(2)).toFixed(2);
+  const dob = p.nascimento || { dia: '', mes: '', ano: '' };
+  const rawAlturaM = p.altura_m || (p.altura ? +(p.altura / 100).toFixed(2) : null);
+  const alturaM = rawAlturaM ? Number(rawAlturaM).toFixed(2) : '';
   const canEditMeasures = getEffectiveRole() === 'trainer' || getEffectiveRole() === 'admin';
 
   const atividadeLabel = {
@@ -2838,8 +3238,9 @@ function renderMedidas() {
     1.55: 'Moderado (3–5 treinos/sem)',
     1.725: 'Intenso (6–7 treinos/sem)',
     1.9: 'Atleta (2× ao dia)',
-  }[+p.atividade] || 'Moderado';
-  const objetivoLabel = { perder: 'Perder peso', manter: 'Manter o peso', ganhar: 'Ganhar massa' }[p.objetivo] || 'Manter o peso';
+  }[+p.atividade] || 'Não definido';
+  const objetivoLabel = { perder: 'Perder peso', manter: 'Manter o peso', ganhar: 'Ganhar massa' }[p.objetivo] || 'Não definido';
+  const sexoLabel = p.sexo === 'f' ? 'Feminino' : p.sexo === 'm' ? 'Masculino' : 'Não definido';
 
   const fields = [['peso', 'Peso', 'kg'], ['cintura', 'Cintura', 'cm'], ['quadril', 'Quadril', 'cm'], ['peito', 'Peito', 'cm'], ['braco', 'Braço', 'cm'], ['coxa', 'Coxa', 'cm'], ['gordura', '% Gordura', '%']];
   const cell = (m, i, f) => {
@@ -2869,30 +3270,33 @@ function renderMedidas() {
   const profileCard = canEditMeasures ? `
     <div class="card">
       <h2>Meu perfil (${esc(p.nome || currentUserEmail)}) <span class="role-chip ${esc(getEffectiveRole())}">${esc(getEffectiveRole())}</span></h2>
-      <p class="sub">Idade calculada automaticamente: <b>${p.idade} anos</b> · Para editar dados e medidas de um aluno, abra <b>Meus Alunos → Editar</b>.</p>
+      <p class="sub">${p.idade ? `Idade calculada automaticamente: <b>${p.idade} anos</b> · ` : ''}Para editar dados e medidas de um aluno, abra <b>Meus Alunos → Editar</b>.</p>
       <form class="form" data-form="profile" id="profile-form">
-        <label class="field"><span>Nome completo</span><input name="nome" id="pf-nome" type="text" value="${esc(p.nome || '')}" required /></label>
+        <label class="field"><span>Nome completo</span><input name="nome" id="pf-nome" type="text" value="${esc(p.nome || '')}" placeholder="Nome completo" required /></label>
         <div class="field">
-          <span>Data de nascimento (Dia / Mês / Ano) — ${p.idade} anos</span>
+          <span>Data de nascimento (Dia / Mês / Ano)${p.idade ? ` — ${p.idade} anos` : ''}</span>
           <div class="dob-row">
-            <input name="dia" id="pf-dia" type="number" min="1" max="31" value="${dob.dia}" required aria-label="Dia" />
+            <input name="dia" id="pf-dia" type="number" min="1" max="31" value="${dob.dia || ''}" placeholder="Dia" required aria-label="Dia" />
             <select name="mes" id="pf-mes" required aria-label="Mês">
+              <option value="" ${!dob.mes ? 'selected' : ''}>Mês</option>
               ${['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez']
                 .map((m, idx) => `<option value="${idx + 1}" ${+dob.mes === idx + 1 ? 'selected' : ''}>${pad(idx + 1)} · ${m}</option>`).join('')}
             </select>
-            <input name="ano" id="pf-ano" type="number" min="1920" max="2020" value="${dob.ano}" required aria-label="Ano" />
+            <input name="ano" id="pf-ano" type="number" min="1920" max="2020" value="${dob.ano || ''}" placeholder="Ano" required aria-label="Ano" />
           </div>
         </div>
         <div class="row">
-          <label class="field"><span>Sexo</span><select name="sexo" id="pf-sexo"><option value="m" ${p.sexo === 'm' ? 'selected' : ''}>Masculino</option><option value="f" ${p.sexo === 'f' ? 'selected' : ''}>Feminino</option></select></label>
-          <label class="field"><span>Altura (m)</span><input name="altura_m" id="pf-altura" type="number" step="0.01" min="1.00" max="2.50" value="${alturaM}" required /></label>
-          <label class="field"><span>Peso (kg)</span><input name="peso" id="pf-peso" type="number" min="25" max="300" step="0.1" value="${p.peso}" required /></label>
+          <label class="field"><span>Sexo</span><select name="sexo" id="pf-sexo" required><option value="" ${!p.sexo ? 'selected' : ''}>Selecione</option><option value="m" ${p.sexo === 'm' ? 'selected' : ''}>Masculino</option><option value="f" ${p.sexo === 'f' ? 'selected' : ''}>Feminino</option></select></label>
+          <label class="field"><span>Altura (m)</span><input name="altura_m" id="pf-altura" type="number" step="0.01" min="1.00" max="2.50" value="${alturaM}" placeholder="Ex.: 1.75" required /></label>
+          <label class="field"><span>Peso (kg)</span><input name="peso" id="pf-peso" type="number" min="25" max="300" step="0.1" value="${p.peso || ''}" placeholder="Ex.: 72" required /></label>
         </div>
-        <label class="field"><span>Nível de atividade</span><select name="atividade" id="pf-atividade">
+        <label class="field"><span>Nível de atividade</span><select name="atividade" id="pf-atividade" required>
+          <option value="" ${!p.atividade ? 'selected' : ''}>Selecione</option>
           ${[[1.2, 'Sedentário (pouco ou nenhum exercício)'], [1.375, 'Leve (1–3 treinos por semana)'], [1.55, 'Moderado (3–5 treinos por semana)'], [1.725, 'Intenso (6–7 treinos por semana)'], [1.9, 'Atleta (treino 2× ao dia)']]
             .map(([val, t]) => `<option value="${val}" ${+p.atividade === val ? 'selected' : ''}>${t}</option>`).join('')}
         </select></label>
-        <label class="field"><span>Objetivo</span><select name="objetivo" id="pf-objetivo">
+        <label class="field"><span>Objetivo</span><select name="objetivo" id="pf-objetivo" required>
+          <option value="" ${!p.objetivo ? 'selected' : ''}>Selecione</option>
           <option value="perder" ${p.objetivo === 'perder' ? 'selected' : ''}>Perder peso</option>
           <option value="manter" ${p.objetivo === 'manter' ? 'selected' : ''}>Manter o peso</option>
           <option value="ganhar" ${p.objetivo === 'ganhar' ? 'selected' : ''}>Ganhar massa</option>
@@ -2904,10 +3308,10 @@ function renderMedidas() {
       <h2>Avaliação Física (${esc(p.nome || currentUserEmail)})</h2>
       <p class="sub">Visualização somente leitura. Suas medidas corporais, esporte e dados físicos são registrados e atualizados pelo seu Personal Trainer.</p>
       <div class="grid-3" style="grid-template-columns:1fr 1fr">
-        ${stat('Peso atual', String(p.peso).replace('.', ','), 'kg')}
-        ${stat('Altura', alturaM.replace('.', ','), 'm')}
-        ${stat('Idade', p.idade, 'anos')}
-        ${stat('Sexo', p.sexo === 'f' ? 'Feminino' : 'Masculino', '')}
+        ${stat('Peso atual', p.peso ? String(p.peso).replace('.', ',') : '—', p.peso ? 'kg' : '')}
+        ${stat('Altura', alturaM ? alturaM.replace('.', ',') : '—', alturaM ? 'm' : '')}
+        ${stat('Idade', p.idade || '—', p.idade ? 'anos' : '')}
+        ${stat('Sexo', sexoLabel, '')}
         ${stat('Objetivo', objetivoLabel, '')}
         ${stat('Atividade', atividadeLabel, '')}
         ${stat('Esporte', p.esporte || 'Não definido', '')}
@@ -2920,18 +3324,18 @@ function renderMedidas() {
     <div style="display:grid;gap:20px;align-content:start">
       <div class="card">
         <h2>IMC</h2>
-        <div class="card-head" style="align-items:baseline;margin-top:6px"><div class="water-num" style="font-size:2.4rem">${v.toFixed(1).replace('.', ',')}</div><b class="${color}">${cls}</b></div>
+        <div class="card-head" style="align-items:baseline;margin-top:6px"><div class="water-num" style="font-size:2.4rem">${v ? v.toFixed(1).replace('.', ',') : '—'}</div><b class="${color}">${cls}</b></div>
         <div class="bmi-scale">
           <span style="flex:3.5;background:var(--water)"></span><span style="flex:6.5;background:var(--lime)"></span><span style="flex:5;background:var(--body)"></span><span style="flex:10;background:var(--food)"></span>
-          <i class="bmi-pin" style="left:${pinPos}%"></i>
+          ${v ? `<i class="bmi-pin" style="left:${pinPos}%"></i>` : ''}
         </div>
         <div class="bmi-legend"><span>15</span><span>18,5</span><span>25</span><span>30</span><span>40</span></div>
       </div>
       <div class="card">
-        <h2>Suas metas</h2><p class="sub">Calculadas automaticamente (${alturaM.replace('.', ',')} m · ${p.peso} kg · ${p.idade} anos)</p>
+        <h2>Suas metas</h2><p class="sub">${alturaM && p.peso && p.idade ? `Calculadas automaticamente (${alturaM.replace('.', ',')} m · ${p.peso} kg · ${p.idade} anos)` : 'Preencha peso, altura e nascimento para calcular automaticamente.'}</p>
         <div class="grid-3" style="grid-template-columns:1fr 1fr">
-          ${stat('Calorias/dia', fmt(kcalGoal()), 'kcal')}${stat('Água/dia', (waterGoal() / 1000).toFixed(2).replace('.', ','), 'L')}
-          ${stat('Proteína/dia', proteinGoal(), 'g')}${stat('Cintura/quadril', rcq)}
+          ${stat('Calorias/dia', kcalGoal() ? fmt(kcalGoal()) : '—', kcalGoal() ? 'kcal' : '')}${stat('Água/dia', waterGoal() ? (waterGoal() / 1000).toFixed(2).replace('.', ',') : '—', waterGoal() ? 'L' : '')}
+          ${stat('Proteína/dia', proteinGoal() || '—', proteinGoal() ? 'g' : '')}${stat('Cintura/quadril', rcq)}
         </div>
       </div>
     </div>
@@ -2943,7 +3347,7 @@ function renderMedidas() {
       <h2>Registrar medidas</h2><p class="sub">Meça sempre no mesmo horário, de preferência em jejum.</p>
       <form class="form" data-form="measure" id="measure-form">
         <label class="field"><span>Data</span><input name="data" id="ms-data" type="date" value="${dkey()}" max="${dkey()}" required /></label>
-        <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" id="ms-${f}" type="number" step="0.1" min="0" max="400" ${f === 'peso' ? `value="${p.peso}"` : ''} /></label>`).join('')}</div>
+        <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" id="ms-${f}" type="number" step="0.1" min="0" max="400" placeholder="—" /></label>`).join('')}</div>
         <button class="btn body" id="measure-save">Salvar medidas</button>
       </form>
     </div>
@@ -3708,10 +4112,79 @@ const ACTIONS = {
   'add-ex-row': () => addExRow(),
   'del-ex-row': (id, btn) => btn.closest('.ex-row').remove(),
   'close-dialog': () => $('#workout-dialog').close(),
+  'open-class-workouts': id => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos da turma.');
+    editingClassWorkoutsId = String(id);
+    editingStudentId = null;
+    editingStudentSection = null;
+    render();
+    window.scrollTo({ top: 0 });
+  },
+  'close-class-workouts': () => {
+    editingClassWorkoutsId = null;
+    render();
+  },
+  'set-class-present-count': id => {
+    selectedClassPresentCount = ['2', '3', '4+'].includes(id) ? id : '2';
+    render();
+  },
+  'new-class-workout': id => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar treinos da turma.');
+    openClassWorkoutDialog(null, id, selectedClassPresentCount);
+  },
+  'edit-class-workout': (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos da turma.');
+    const classId = btn.dataset.classId;
+    const list = classWorkoutsMap[String(classId)] || [];
+    const cw = list.find(x => String(x.id) === String(id));
+    if (!cw) return toast('Treino da turma não encontrado.');
+    openClassWorkoutDialog(cw, classId, cw.group_size);
+  },
+  'del-class-workout': async (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode excluir treinos da turma.');
+    const classId = btn.dataset.classId;
+    const list = classWorkoutsMap[String(classId)] || [];
+    const cw = list.find(x => String(x.id) === String(id));
+    if (!cw || !confirm(`Excluir o treino "${cw.nome}" da turma?`)) return;
+    if (sb) {
+      try { await sb.from('class_workouts').delete().eq('id', id); } catch (e) { /* ignora */ }
+    }
+    const nextMap = { ...classWorkoutsMap, [String(classId)]: list.filter(x => String(x.id) !== String(id)) };
+    saveLocalClassWorkouts(nextMap);
+    render();
+    toast('Treino da turma excluído');
+  },
+  'add-cw-row': () => addCwRow(),
+  'close-class-workout-dialog': () => $('#class-workout-dialog')?.close(),
+  'open-class-workout-exec': (id, btn) => {
+    startClassWorkoutExecution(btn.dataset.classId, id);
+  },
+  'open-sport-workout-exec': id => {
+    startSportWorkoutExecution(id);
+  },
+  'begin-workout-timer': () => {
+    if (!activeExecution) return;
+    if (!activeExecution.startPhotoUrl) {
+      return toast('Tire ou selecione a foto de início antes de começar o treino.');
+    }
+    activeExecution.phase = 'running';
+    activeExecution.startedAt = Date.now();
+    render();
+    toast('Treino iniciado · Cronômetro em andamento');
+  },
+  'toggle-item-done': id => {
+    if (!activeExecution) return;
+    const idx = +id;
+    const it = activeExecution.items?.[idx];
+    if (it) {
+      it.done = !it.done;
+      render();
+    }
+  },
 };
 
-/* ---------- Diálogo de Criar/Editar Ficha de Treino ---------- */
-function addExRow(e = { nome: '', series: 3, reps: '12' }) {
+/* ---------- Diálogo de Criar/Editar Ficha de Treino (sem preenchimento automático) ---------- */
+function addExRow(e = { nome: '', series: '', reps: '' }) {
   const row = document.createElement('div');
   row.className = 'ex-row';
   row.innerHTML = `<input name="ex-nome" list="catalog-exercises-list" placeholder="Nome do exercício" value="${esc(e.nome)}" aria-label="Exercício" required />
@@ -3741,7 +4214,7 @@ function openWorkoutDialog(w, targetUserId = '', targetStudentName = '') {
   f.nome.focus();
 }
 
-function addSwRow(item = { nome: '', series: 3, reps: '10 min' }) {
+function addSwRow(item = { nome: '', series: '', reps: '' }) {
   const row = document.createElement('div');
   row.className = 'ex-row';
   row.innerHTML = `<input name="sw-nome" placeholder="Atividade / Drill" value="${esc(item.nome)}" aria-label="Atividade" required />
@@ -3782,8 +4255,88 @@ function openSportWorkoutDialog(sw, targetUserId = '', targetStudentName = '', d
   f.nome.focus();
 }
 
+function addCwRow(item = { nome: '', series: '', reps: '' }) {
+  const row = document.createElement('div');
+  row.className = 'ex-row';
+  row.innerHTML = `<input name="cw-nome" placeholder="Atividade / Drill" value="${esc(item.nome)}" aria-label="Atividade" required />
+    <input name="cw-series" type="number" min="1" max="30" value="${esc(item.series)}" placeholder="Blocos" aria-label="Blocos" required />
+    <input name="cw-reps" value="${esc(item.reps)}" placeholder="Ex: 10 min" aria-label="Meta" required />
+    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover atividade">${ICON.trash}</button>`;
+  $('#cw-rows').appendChild(row);
+  if (!item.nome) row.querySelector('input').focus();
+}
+
+function openClassWorkoutDialog(cw, classId, defaultGroupSize = '') {
+  const f = $('#class-workout-form');
+  if (!f) return;
+  f.reset();
+  $('#class-workout-dialog-title').textContent = cw ? 'Editar treino da turma' : 'Adicionar treino para a turma';
+  f.cwid.value = cw?.id || '';
+  f.class_id.value = classId || '';
+  f.group_size.value = cw?.group_size || defaultGroupSize || '';
+  f.nome.value = cw?.nome || '';
+  f.foco.value = cw?.foco || '';
+  f.descricao.value = cw?.descricao || '';
+  $('#cw-rows').innerHTML = '';
+  (cw?.itens?.length ? cw.itens : [undefined]).forEach(it => addCwRow(it));
+  $('#class-workout-dialog').showModal();
+  f.nome.focus();
+}
+
 /* ---------- Formulários (Supabase Auth + Tabelas PostgreSQL) ---------- */
 const FORMS = {
+  'class-workout': async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode salvar treinos da turma.');
+    const cwid = (f.cwid.value || '').trim();
+    const classId = (f.class_id.value || '').trim();
+    const groupSize = (f.group_size.value || '').trim();
+    const nome = (f.nome.value || '').trim();
+    const foco = (f.foco.value || '').trim();
+    const descricao = (f.descricao.value || '').trim();
+    if (!groupSize) return toast('Selecione para quantos alunos é este treino (2, 3 ou 4+).');
+    if (!nome) return toast('Informe o nome do treino.');
+
+    const itens = $$('.ex-row', f).map(r => ({
+      nome: r.querySelector('[name="cw-nome"]').value.trim(),
+      series: Math.max(1, +r.querySelector('[name="cw-series"]').value || 1),
+      reps: r.querySelector('[name="cw-reps"]').value.trim() || '',
+    })).filter(it => it.nome);
+
+    const list = [...(classWorkoutsMap[String(classId)] || [])];
+    const existing = cwid ? list.find(x => String(x.id) === String(cwid)) : null;
+    let savedId = existing?.id || uid();
+
+    if (sb) {
+      try {
+        if (existing && String(existing.id).length > 10) {
+          await sb.from('class_workouts').update({ group_size: groupSize, nome, foco, descricao, itens }).eq('id', existing.id);
+        } else {
+          const { data: row } = await sb.from('class_workouts').insert({
+            class_id: classId,
+            trainer_id: currentUserId || null,
+            group_size: groupSize,
+            nome,
+            foco,
+            descricao,
+            itens,
+            ordem: list.length + 1,
+          }).select().single();
+          if (row?.id) savedId = row.id;
+        }
+      } catch (e) { /* salva local */ }
+    }
+
+    const obj = { id: savedId, class_id: classId, trainer_id: currentUserId || null, group_size: groupSize, nome, foco, descricao, itens };
+    const nextList = existing
+      ? list.map(x => (String(x.id) === String(existing.id) ? obj : x))
+      : [...list, obj];
+    saveLocalClassWorkouts({ ...classWorkoutsMap, [String(classId)]: nextList });
+    selectedClassPresentCount = groupSize;
+    $('#class-workout-dialog')?.close();
+    render();
+    toast(existing ? 'Treino da turma atualizado' : 'Treino adicionado à turma');
+  },
+
   'trainer-save-class': async f => {
     if (getEffectiveRole() === 'user') return toast('Apenas Personal Trainers podem criar turmas.');
     const classId = (f.class_id?.value || '').trim();
@@ -4078,58 +4631,105 @@ const FORMS = {
 
   'exec-workout': async f => {
     if (!activeExecution) return;
-    const w = S.workouts.find(x => String(x.id) === String(activeExecution.workoutId));
-    if (!w) return;
-    const min = +f.min.value || 60;
-    const tipo = f.tipo.value || 'musculacao';
+    const exState = activeExecution;
+    if (exState.phase !== 'running' || !exState.startedAt) {
+      return toast('Comece o treino primeiro para iniciar o cronômetro.');
+    }
+    if (!exState.startPhotoUrl) {
+      return toast('A foto de início do treino é obrigatória.');
+    }
+    if (!exState.endPhotoUrl) {
+      return toast('Envie a foto final obrigatória para fechar o treino.');
+    }
 
-    const detalhes = w.exercicios.map((ex, exIdx) => {
-      const count = (activeExecution.sets[exIdx] || []).length;
-      const series = [];
-      for (let sIdx = 0; sIdx < count; sIdx++) {
-        const reps = f[`reps-${exIdx}-${sIdx}`]?.value?.trim() || String(ex.reps);
-        const carga = f[`carga-${exIdx}-${sIdx}`]?.value?.trim().replace(/kg/i, '') || '0';
-        series.push({ serie: sIdx + 1, reps, carga });
-      }
-      const lastCarga = series[series.length - 1]?.carga;
-      if (lastCarga && lastCarga !== '0') ex.carga = lastCarga;
-      return { nome: ex.nome, series };
-    });
+    const endedAt = Date.now();
+    const durationSec = Math.max(1, Math.floor((endedAt - exState.startedAt) / 1000));
+    const min = Math.max(1, Math.round(durationSec / 60));
+    const tipo = f.tipo?.value || exState.tipo || 'musculacao';
+
+    let detalhes = [];
+    if (exState.kind === 'workout') {
+      const w = S.workouts.find(x => String(x.id) === String(exState.workoutId));
+      const exList = w?.exercicios || exState.exercicios || [];
+      detalhes = exList.map((ex, exIdx) => {
+        const count = (exState.sets[exIdx] || []).length;
+        const series = [];
+        for (let sIdx = 0; sIdx < count; sIdx++) {
+          const reps = f[`reps-${exIdx}-${sIdx}`]?.value?.trim() || String(ex.reps || '');
+          const carga = f[`carga-${exIdx}-${sIdx}`]?.value?.trim().replace(/kg/i, '') || '0';
+          series.push({ serie: sIdx + 1, reps, carga });
+        }
+        const lastCarga = series[series.length - 1]?.carga;
+        if (lastCarga && lastCarga !== '0') ex.carga = lastCarga;
+        return { nome: ex.nome, series };
+      });
+    } else {
+      detalhes = (exState.items || []).map(it => ({
+        nome: it.nome,
+        series: [{ serie: 1, reps: it.reps || `${it.series || 1}x`, carga: it.done ? 'OK' : '' }],
+      }));
+    }
 
     const before = score().total;
     const sessionItem = {
       id: uid(),
-      workoutId: w.id,
-      nome: w.nome,
+      workoutId: exState.kind === 'workout' ? exState.workoutId : null,
+      classId: exState.classId || null,
+      presentCount: exState.presentCount || null,
+      kind: exState.kind || 'workout',
+      nome: exState.nome || 'Treino',
       tipo,
       min,
+      durationSec,
+      startedAt: new Date(exState.startedAt).toISOString(),
+      endedAt: new Date(endedAt).toISOString(),
+      startPhotoUrl: exState.startPhotoUrl,
+      endPhotoUrl: exState.endPhotoUrl,
       kcal: sessionKcal(tipo, min),
       hora: timeNow(),
       detalhes,
     };
 
     if (sb && currentUserId) {
+      const baseInsert = {
+        user_id: currentUserId,
+        workout_id: exState.kind === 'workout' && String(exState.workoutId || '').length > 10 ? exState.workoutId : null,
+        data: dkey(),
+        hora: sessionItem.hora,
+        nome: sessionItem.nome,
+        tipo: sessionItem.tipo,
+        min: sessionItem.min,
+        kcal: sessionItem.kcal,
+        detalhes: sessionItem.detalhes,
+      };
+      const extendedInsert = {
+        ...baseInsert,
+        started_at: sessionItem.startedAt,
+        ended_at: sessionItem.endedAt,
+        duration_sec: sessionItem.durationSec,
+        start_photo_url: sessionItem.startPhotoUrl,
+        end_photo_url: sessionItem.endPhotoUrl,
+        class_id: exState.classId && String(exState.classId).length > 10 ? exState.classId : null,
+        present_count: exState.presentCount || null,
+      };
       try {
-        const { data } = await sb.from('workout_sessions').insert({
-          user_id: currentUserId,
-          workout_id: String(w.id).length > 10 ? w.id : null,
-          data: dkey(),
-          hora: sessionItem.hora,
-          nome: sessionItem.nome,
-          tipo: sessionItem.tipo,
-          min: sessionItem.min,
-          kcal: sessionItem.kcal,
-          detalhes: sessionItem.detalhes,
-        }).select().single();
-        if (data?.id) sessionItem.id = data.id;
+        const { data, error } = await sb.from('workout_sessions').insert(extendedInsert).select().single();
+        if (error && /column|schema cache/i.test(error.message || '')) {
+          const { data: fallbackData } = await sb.from('workout_sessions').insert(baseInsert).select().single();
+          if (fallbackData?.id) sessionItem.id = fallbackData.id;
+        } else if (data?.id) {
+          sessionItem.id = data.id;
+        }
       } catch (e) { /* salva local */ }
     }
 
     today().sessions.push(sessionItem);
-    S.lastWorkoutAt = Date.now();
+    S.lastWorkoutAt = endedAt;
     activeExecution = null;
     const gained = score().total - before;
-    commit(gained > 0 ? `Treino finalizado · +${gained} pontos` : 'Treino salvo com sucesso');
+    commit(gained > 0
+      ? `Treino fechado (${formatStopwatch(durationSec * 1000)}) · +${gained} pontos`
+      : `Treino fechado (${formatStopwatch(durationSec * 1000)})`);
   },
 
   'notif-water': f => {
@@ -4511,7 +5111,34 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('change', async e => {
-  // 1. Upload de foto de perfil (redimensiona para manter leve no localStorage/Supabase)
+  // 0. Fotos obrigatórias de início e fim de treino
+  if (e.target.id === 'exec-start-photo-input') {
+    const file = e.target.files?.[0];
+    if (!file || !activeExecution) return;
+    try {
+      activeExecution.startPhotoUrl = await resizePhotoFile(file, 540);
+      render();
+      toast('Foto de início anexada');
+    } catch (err) {
+      toast('Não foi possível processar a foto de início.');
+    }
+    return;
+  }
+
+  if (e.target.id === 'exec-end-photo-input') {
+    const file = e.target.files?.[0];
+    if (!file || !activeExecution) return;
+    try {
+      activeExecution.endPhotoUrl = await resizePhotoFile(file, 540);
+      render();
+      toast('Foto final anexada');
+    } catch (err) {
+      toast('Não foi possível processar a foto final.');
+    }
+    return;
+  }
+
+  // 1. Upload de foto de perfil (redimensiona para manter leve)
   if (e.target.id === 'avatar-file-input') {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -4597,6 +5224,12 @@ document.addEventListener('change', async e => {
   const action = sel.dataset.action;
   const userId = sel.dataset.userId;
   const userEmail = sel.dataset.userEmail;
+
+  if (action === 'select-student-class') {
+    studentSelectedClassId = sel.value;
+    render();
+    return;
+  }
 
   if (action === 'change-user-role') {
     if (S.profile.role !== 'admin') return toast('Apenas administradores podem alterar funções.');
@@ -4772,6 +5405,10 @@ let lastDay = dkey();
 setInterval(() => {
   if (dkey() !== lastDay) { lastDay = dkey(); if (currentUserEmail) render(); }
   if (currentUserEmail) {
+    if (activeExecution?.phase === 'running' && activeExecution.startedAt) {
+      const swEl = $('#exec-stopwatch');
+      if (swEl) swEl.textContent = formatStopwatch(Date.now() - activeExecution.startedAt);
+    }
     const cd = $('#water-timer-countdown');
     if (cd) {
       const k = dkey();
@@ -4792,6 +5429,7 @@ setInterval(() => {
   sportsList = loadLocalSports();
   sportWorkoutsCatalog = loadLocalSportWorkouts();
   trainerClasses = loadLocalClasses();
+  classWorkoutsMap = loadLocalClassWorkouts();
   aiSettings = loadLocalAiSettings();
   await initSupabase();
 
