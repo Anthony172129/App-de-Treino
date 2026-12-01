@@ -1088,7 +1088,13 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
   color: var(--muted);
 }
 
-/* ---------- Admin: Top Tabs e Barra Inferior (Ir para App / Aluno e Personal) ---------- */
+/* ---------- Admin: Layout limpo (sem barra inferior/lateral) + Top Tabs ---------- */
+.admin-shell {
+  grid-template-columns: minmax(0, 1fr);
+}
+.admin-shell .main {
+  padding-bottom: 36px;
+}
 .admin-top-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1103,24 +1109,6 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
   text-decoration: none;
   white-space: nowrap;
 }
-.admin-switch-bar {
-  display: grid;
-  gap: 8px;
-}
-.admin-switch-btn {
-  border: 0;
-  background: var(--surface-2);
-  color: var(--text);
-  cursor: pointer;
-  width: 100%;
-  justify-content: flex-start;
-}
-.admin-switch-btn.primary {
-  background: var(--lime);
-  color: var(--lime-ink);
-}
-.admin-switch-btn.primary svg { fill: var(--lime-ink); }
-.admin-switch-btn:hover { filter: brightness(1.06); }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {
@@ -1131,24 +1119,6 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
     background: hsl(222 16% 8% / .92); backdrop-filter: blur(16px);
     box-shadow: 0 -1px 0 var(--line);
-  }
-  .admin-nav {
-    padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
-  }
-  .admin-switch-bar {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    width: 100%;
-  }
-  .admin-switch-btn {
-    flex-direction: row !important;
-    justify-content: center;
-    padding: 10px 8px !important;
-    font-size: .78rem !important;
-    font-weight: 600;
-    border-radius: 12px !important;
-    gap: 6px !important;
   }
   .brand, .nav-user { display: none; }
   .nav-link { flex-direction: column; gap: 2px; padding: 7px 4px; font-size: .66rem; flex: 1; border-radius: 10px; }

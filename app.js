@@ -136,6 +136,7 @@ const ADMIN_TITLES = {
   catalog: 'Catálogo de Exercícios Base',
   sports: 'Catálogo de Esportes',
   ai: 'Configurações do Motor de IA',
+  configuracoes: 'Configurações',
 };
 const POINTS = { treino: 40, agua: 30, alim: 30 };
 
@@ -225,6 +226,7 @@ let adminRoute = 'users';
 let adminPreviewRole = 'user'; // 'user' | 'trainer' — ponto de vista selecionado pelo Admin no /app
 let settingsTab = null;        // null (lista de opções) | 'lembretes' | 'conta'
 let previousRouteBeforeSettings = 'inicio';
+let previousAdminRouteBeforeSettings = 'users';
 let nutriTab = 'resumo';       // 'resumo' | 'agua' | 'calorias'
 let studentMeasuresMap = {};
 let activeStudentMeasuresId = null;
@@ -3187,9 +3189,11 @@ function renderConfiguracoes() {
 
   // Lista principal de opções de Configurações
   const isRealAdmin = S.profile.role === 'admin';
+  const currViewLabel = currentArea === 'admin'
+    ? 'Painel Administrativo'
+    : (adminPreviewRole === 'trainer' ? 'Personal Trainer' : 'Aluno');
   if (!settingsTab) {
     const activeRemindersCount = [waterOn, mealOn, workoutOn].filter(Boolean).length;
-    const currViewLabel = adminPreviewRole === 'trainer' ? 'Personal Trainer' : 'Aluno';
     return `
     <div class="settings-list">
       <button type="button" class="settings-item" data-action="set-settings-tab" data-id="lembretes">
@@ -3220,7 +3224,7 @@ function renderConfiguracoes() {
           <div class="settings-item-icon">${ICON.shield}</div>
           <div>
             <div class="settings-item-title">Modo de Visualização & Administração</div>
-            <div class="settings-item-sub">Visão atual: ${currViewLabel} · Alternar entre Aluno, Personal e Painel Administrativo</div>
+            <div class="settings-item-sub">Visão atual: ${currViewLabel} · Ir para App (Aluno/Personal) ou Painel Administrativo</div>
           </div>
         </div>
         <span class="settings-chevron">›</span>
@@ -3244,16 +3248,16 @@ function renderConfiguracoes() {
     ${backBar}
     <div class="card">
       <h2>${ICON.shield} Alternar Interface (Administrador)</h2>
-      <p class="sub">Escolha qual ponto de vista deseja avaliar no aplicativo ou retorne ao Painel Administrativo. Visão atual: <b>${adminPreviewRole === 'trainer' ? 'Personal Trainer' : 'Aluno'}</b>.</p>
+      <p class="sub">Escolha qual ponto de vista deseja avaliar no aplicativo ou retorne ao Painel Administrativo. Visão atual: <b>${currViewLabel}</b>.</p>
       <div style="display:grid;gap:10px">
-        <button type="button" class="btn ${adminPreviewRole === 'user' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="user">
-          ${ICON.user}<span>Ver como Aluno</span>
+        <button type="button" class="btn ${currentArea === 'app' && adminPreviewRole === 'user' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="user">
+          ${ICON.user}<span>Ir para App / Aluno</span>
         </button>
-        <button type="button" class="btn ${adminPreviewRole === 'trainer' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="trainer">
-          ${ICON.users}<span>Ver como Personal</span>
+        <button type="button" class="btn ${currentArea === 'app' && adminPreviewRole === 'trainer' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="trainer">
+          ${ICON.users}<span>Ir para App / Personal</span>
         </button>
-        <button type="button" class="btn body" data-action="switch-to-admin-view">
-          ${ICON.shield}<span>Voltar ao Painel Administrativo</span>
+        <button type="button" class="btn ${currentArea === 'admin' ? 'primary' : 'body'}" data-action="switch-to-admin-view">
+          ${ICON.shield}<span>Painel Administrativo</span>
         </button>
       </div>
     </div>`;
@@ -3611,6 +3615,7 @@ const ADMIN_RENDER = {
   catalog: renderAdminCatalog,
   sports: renderAdminSports,
   ai: renderAdminAi,
+  configuracoes: renderConfiguracoes,
 };
 
 function render(animate = false) {
@@ -3647,16 +3652,14 @@ function render(animate = false) {
     $('#admin-shell').style.display = '';
 
     $('#admin-page-title').textContent = ADMIN_TITLES[adminRoute] || ADMIN_TITLES.users;
-    $('#admin-topbar-user').innerHTML = `
-      <span class="role-chip admin">ADMIN</span>
-      <b>${esc(firstName)}</b>
-      <button class="btn ghost small" data-action="logout" style="padding:4px 9px;font-size:.75rem">Sair</button>`;
-    $('#admin-nav-user').innerHTML = `
-      <div>Administrador <b style="color:var(--text)">${esc(displayName)}</b></div>
-      <div class="nav-user-email">${esc(currentUserEmail)}</div>
-      <div style="display:flex;gap:6px;margin-top:4px">
-        <button class="btn danger small" data-action="logout" style="width:100%;padding:6px 10px;font-size:.75rem">Sair</button>
-      </div>`;
+    const adminSettingsBtn = $('#admin-settings-btn');
+    if (adminSettingsBtn) {
+      adminSettingsBtn.classList.toggle('active', adminRoute === 'configuracoes');
+    }
+    const adminTabsEl = $('#admin-top-tabs');
+    if (adminTabsEl) {
+      adminTabsEl.style.display = adminRoute === 'configuracoes' ? 'none' : '';
+    }
 
     $$('.admin-nav-link').forEach(a => a.classList.toggle('active', a.dataset.adminRoute === adminRoute));
     const el = $('#admin-screen-content');
@@ -3865,6 +3868,27 @@ const ACTIONS = {
     settingsTab = null; // sempre abre exibindo a lista de opções
     route = 'configuracoes';
     location.hash = '#/app/configuracoes';
+    render(true);
+  },
+  'open-admin-settings': () => {
+    if (S.profile.role !== 'admin') return;
+    if (currentArea === 'admin' && adminRoute === 'configuracoes') {
+      const target = previousAdminRouteBeforeSettings && previousAdminRouteBeforeSettings !== 'configuracoes'
+        ? previousAdminRouteBeforeSettings
+        : 'users';
+      settingsTab = null;
+      adminRoute = target;
+      location.hash = `#/admin/${target}`;
+      render(true);
+      return;
+    }
+    if (adminRoute && adminRoute !== 'configuracoes') {
+      previousAdminRouteBeforeSettings = adminRoute;
+    }
+    currentArea = 'admin';
+    settingsTab = null;
+    adminRoute = 'configuracoes';
+    location.hash = '#/admin/configuracoes';
     render(true);
   },
   'set-settings-tab': id => {
