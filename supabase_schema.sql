@@ -788,12 +788,12 @@ alter table public.profiles
   alter column atividade drop not null,
   alter column objetivo drop not null;
 
--- 2. Tabela de Treinos de Turma (separados pela quantidade de alunos presentes: '2', '3', '4+')
+-- 2. Tabela de Treinos de Turma (separados pela quantidade de alunos presentes: 2, 3, 4, 5, etc.)
 create table if not exists public.class_workouts (
   id uuid primary key default gen_random_uuid(),
   class_id uuid not null references public.training_classes(id) on delete cascade,
   trainer_id uuid references public.profiles(id) on delete set null,
-  group_size text not null check (group_size in ('2', '3', '4+')),
+  group_size text not null,
   nome text not null,
   foco text not null default '',
   descricao text not null default '',
@@ -801,6 +801,9 @@ create table if not exists public.class_workouts (
   ordem int not null default 0,
   created_at timestamptz not null default now()
 );
+
+-- Caso a tabela já exista com a restrição antiga ('2', '3', '4+'), remove para permitir qualquer quantidade
+alter table public.class_workouts drop constraint if exists class_workouts_group_size_check;
 
 create index if not exists idx_class_workouts_class_size on public.class_workouts (class_id, group_size);
 

@@ -128,7 +128,7 @@ const TITLES = {
   treinos: 'Meus treinos',
   nutricao: 'Nutrição & Hidratação',
   medidas: 'Medidas do corpo',
-  alunos: 'Meus Alunos (Personal Trainer)',
+  alunos: 'Meus Alunos',
   configuracoes: 'Configurações',
 };
 const ADMIN_TITLES = {
@@ -181,6 +181,8 @@ const ICON = {
   fireInline: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-4-1-6 1-9z"/></svg>',
   dumbbellInline: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg>',
   logout: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>',
+  moreVert: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>',
+  edit: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/></svg>',
 };
 
 /* ---------- Cálculo de Idade por Dia, Mês e Ano ---------- */
@@ -238,9 +240,109 @@ let sportWorkoutsCatalog = [];    // modelos gerais de treinos esportivos (user_
 let studentSportWorkoutsMap = {}; // { [studentId]: [sportWorkout, ...] }
 let trainerClasses = [];          // turmas criadas pelo Personal
 let classWorkoutsMap = {};        // { [classId]: [classWorkout, ...] }
-let editingClassWorkoutsId = null; // turma sendo editada na tela de Treinos da Turma
-let selectedClassPresentCount = '2'; // '2' | '3' | '4+' — quantidade de alunos presentes
-let studentSelectedClassId = '';     // turma selecionada na tela de Treinos do aluno
+let editingClassWorkoutsId = null; // turma sendo aberta/editada na área interna da turma
+let selectedClassWorkoutId = '';   // aba (quantidade de alunos) selecionada na área interna da turma
+let classStudentsExpanded = false; // lista expansível de alunos da turma (normalmente fechada)
+let classTabMenuOpen = false;      // caixa de configurações (3 pontos verticais) aberta na aba atual
+let studentSelectedClassId = '';          // turma selecionada na tela de Treinos do aluno
+let studentSelectedClassWorkoutId = '';   // aba selecionada na tela de Treinos do aluno
+
+function formatGroupSizeLabel(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return 'Turma';
+  if (/^\d+$/.test(s)) return `${s} ${Number(s) === 1 ? 'aluno' : 'alunos'}`;
+  if (s === '4+') return '4 ou mais';
+  return s;
+}
+
+function getClassTabs(classId) {
+  const saved = classWorkoutsMap[String(classId)];
+  const list = Array.isArray(saved) ? [...saved] : [];
+  if (!list.length) {
+    return [
+      { id: `default-${classId}-2`, class_id: String(classId), group_size: '2 alunos', nome: '2 alunos', foco: '', descricao: '', itens: [], ordem: 1, isVirtual: true },
+      { id: `default-${classId}-3`, class_id: String(classId), group_size: '3 alunos', nome: '3 alunos', foco: '', descricao: '', itens: [], ordem: 2, isVirtual: true },
+      { id: `default-${classId}-4`, class_id: String(classId), group_size: '4 alunos', nome: '4 alunos', foco: '', descricao: '', itens: [], ordem: 3, isVirtual: true },
+    ];
+  }
+  return list.sort((a, b) => {
+    const na = parseInt(String(a.nome || a.group_size || '').match(/\d+/)?.[0] || '999', 10);
+    const nb = parseInt(String(b.nome || b.group_size || '').match(/\d+/)?.[0] || '999', 10);
+    if (na !== nb) return na - nb;
+    return (a.ordem || 0) - (b.ordem || 0);
+  });
+}
+
+async function persistClassWorkoutTab(classId, tabObj) {
+  const cid = String(classId);
+  const currentList = Array.isArray(classWorkoutsMap[cid]) ? [...classWorkoutsMap[cid]] : [];
+  const isVirtual = Boolean(tabObj.isVirtual) || String(tabObj.id || '').startsWith('default-');
+  const existing = !isVirtual ? currentList.find(x => String(x.id) === String(tabObj.id)) : null;
+
+  const cleanLabel = formatGroupSizeLabel(tabObj.nome || tabObj.group_size);
+  const payload = {
+    class_id: cid,
+    trainer_id: currentUserId || null,
+    group_size: cleanLabel,
+    nome: cleanLabel,
+    foco: tabObj.foco || '',
+    descricao: tabObj.descricao || '',
+    itens: Array.isArray(tabObj.itens) ? tabObj.itens : [],
+    ordem: tabObj.ordem || (currentList.length + 1),
+  };
+
+  let savedId = existing ? existing.id : uid();
+  if (sb && cid.length > 10) {
+    try {
+      if (existing && String(existing.id).length > 10) {
+        await sb.from('class_workouts').update({
+          group_size: payload.group_size,
+          nome: payload.nome,
+          foco: payload.foco,
+          descricao: payload.descricao,
+          itens: payload.itens,
+        }).eq('id', existing.id);
+      } else {
+        const { data: row } = await sb.from('class_workouts').insert(payload).select().single();
+        if (row?.id) savedId = row.id;
+      }
+    } catch (e) { /* salva local */ }
+  }
+
+  const savedObj = { id: savedId, ...payload };
+  let nextList;
+  if (existing) {
+    nextList = currentList.map(x => (String(x.id) === String(existing.id) ? savedObj : x));
+  } else if (!currentList.length) {
+    const defaults = getClassTabs(cid).filter(d => String(d.id) !== String(tabObj.id));
+    const materialized = [];
+    for (const d of defaults) {
+      let defId = uid();
+      const defPayload = {
+        class_id: cid,
+        trainer_id: currentUserId || null,
+        group_size: d.group_size,
+        nome: d.nome,
+        foco: '',
+        descricao: '',
+        itens: [],
+        ordem: d.ordem,
+      };
+      if (sb && cid.length > 10) {
+        try {
+          const { data: r } = await sb.from('class_workouts').insert(defPayload).select().single();
+          if (r?.id) defId = r.id;
+        } catch (e) { /* salva local */ }
+      }
+      materialized.push({ id: defId, ...defPayload });
+    }
+    nextList = [...materialized, savedObj];
+  } else {
+    nextList = [...currentList, savedObj];
+  }
+  saveLocalClassWorkouts({ ...classWorkoutsMap, [cid]: nextList });
+  return savedObj;
+}
 
 // Retorna o papel efetivo no /app (permite ao Admin simular visão de Aluno ou de Personal Trainer)
 function getEffectiveRole() {
@@ -1741,60 +1843,124 @@ function renderAlunos() {
       : (u.role === 'user' && String(u.trainer_id) === String(currentUserId))
   );
 
-  // 0. Se o Personal clicou em "Treinos" em uma Turma, exibe o editor de treinos da turma (2, 3, 4+ alunos)
+  // 0. Área interna da Turma: lista expansível de alunos (fechada por padrão), Top Tabs dinâmicas com "+", menu 3 pontos e exercícios
   if (editingClassWorkoutsId) {
     const cls = trainerClasses.find(c => String(c.id) === String(editingClassWorkoutsId));
     if (!cls) {
       editingClassWorkoutsId = null;
     } else {
-      const allCW = classWorkoutsMap[String(cls.id)] || [];
-      const sizeLabels = { '2': '2 alunos', '3': '3 alunos', '4+': '4 ou mais alunos' };
-      const activeSize = ['2', '3', '4+'].includes(selectedClassPresentCount) ? selectedClassPresentCount : '2';
-      const filteredCW = allCW.filter(w => w.group_size === activeSize);
-      const countBy = sz => allCW.filter(w => w.group_size === sz).length;
+      const members = (cls.member_ids || [])
+        .map(mid => myStudents.find(s => String(s.id) === String(mid)) || allProfilesList.find(s => String(s.id) === String(mid)))
+        .filter(Boolean);
+      const tabs = getClassTabs(cls.id);
+      const activeTab = tabs.find(t => String(t.id) === String(selectedClassWorkoutId)) || tabs[0] || null;
+      if (activeTab && String(selectedClassWorkoutId) !== String(activeTab.id)) {
+        selectedClassWorkoutId = String(activeTab.id);
+      }
 
       return `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
         <button type="button" class="btn ghost small" data-action="close-class-workouts">← Voltar para Meus Alunos</button>
-        <div class="note" style="margin:0">Turma: <b style="color:var(--text)">${esc(cls.nome)}</b>${cls.esporte ? ` · ${esc(cls.esporte)}` : ''}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn ghost small" data-action="edit-class" data-id="${esc(cls.id)}">${ICON.edit}<span>Editar Turma</span></button>
+          <button type="button" class="btn danger small" data-action="del-class" data-id="${esc(cls.id)}">Excluir Turma</button>
+        </div>
       </div>
 
       <div class="card">
-        <div class="card-head">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
           <div>
-            <h2>${ICON.trophy} Treinos da Turma — ${esc(cls.nome)}</h2>
-            <p class="sub">Selecione quantos alunos estão presentes para listar os treinos pré-definidos ou cadastre novos treinos por quantidade de alunos.</p>
+            <h2>${ICON.trophy} ${esc(cls.nome)}${cls.esporte ? ` <span class="role-chip trainer">${esc(cls.esporte)}</span>` : ''}</h2>
+            <p class="sub" style="margin-bottom:0">${members.length} ${members.length === 1 ? 'aluno' : 'alunos'} na turma · Tudo configurado aqui aparece automaticamente para todos os alunos da turma.</p>
           </div>
-          <button type="button" class="btn primary small" data-action="new-class-workout" data-id="${esc(cls.id)}">${ICON.plus}<span>Adicionar treino para turma</span></button>
         </div>
 
-        <div class="top-tabs" role="tablist" aria-label="Quantidade de alunos presentes" style="margin:10px 0 16px">
-          <button type="button" class="top-tab ${activeSize === '2' ? 'active' : ''}" data-action="set-class-present-count" data-id="2">2 alunos (${countBy('2')})</button>
-          <button type="button" class="top-tab ${activeSize === '3' ? 'active' : ''}" data-action="set-class-present-count" data-id="3">3 alunos (${countBy('3')})</button>
-          <button type="button" class="top-tab ${activeSize === '4+' ? 'active' : ''}" data-action="set-class-present-count" data-id="4+">4 ou mais (${countBy('4+')})</button>
+        <!-- Lista expansível de alunos (normalmente fechada) -->
+        <div class="class-accordion ${classStudentsExpanded ? 'open' : ''}" style="margin-top:12px">
+          <button type="button" class="class-accordion-head" data-action="toggle-class-students" aria-expanded="${classStudentsExpanded ? 'true' : 'false'}">
+            <span style="display:inline-flex;align-items:center;gap:8px">${ICON.users} Alunos da turma (${members.length})</span>
+            <span class="class-accordion-chevron">${ICON.chev}</span>
+          </button>
+          ${classStudentsExpanded ? `
+            <div class="class-accordion-body">
+              ${members.length ? members.map(m => `
+                <div class="item" style="grid-template-columns:minmax(0,1fr) auto;padding:10px 12px;background:var(--surface)">
+                  <div>
+                    <div class="t">${esc(m.nome || 'Aluno')}</div>
+                    <div class="m">${esc(m.email || '')}</div>
+                  </div>
+                  <button type="button" class="btn ghost small" data-action="open-student-editor" data-id="${esc(m.id)}">Ver aluno</button>
+                </div>
+              `).join('') : '<p class="empty" style="padding:8px 0">Nenhum aluno vinculado a esta turma ainda.</p>'}
+              <div>
+                <button type="button" class="btn ghost small" data-action="edit-class" data-id="${esc(cls.id)}">Gerenciar alunos da turma</button>
+              </div>
+            </div>` : ''}
         </div>
 
-        ${filteredCW.length ? `
-          <div style="display:grid;gap:10px">
-            ${filteredCW.map(cw => `
-              <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2);padding:14px">
-                <div>
-                  <div class="t"><span class="role-chip trainer" style="margin-right:6px">${sizeLabels[cw.group_size] || cw.group_size}</span><b>${esc(cw.nome)}</b> ${cw.foco ? `— <span style="color:var(--muted)">${esc(cw.foco)}</span>` : ''}</div>
-                  ${cw.descricao ? `<div class="m" style="margin-top:3px">${esc(cw.descricao)}</div>` : ''}
-                  <div class="m" style="margin-top:4px;color:var(--text)">
-                    ${(cw.itens || []).length
-                      ? cw.itens.map(it => `${esc(it.nome)} (${it.series}x ${esc(it.reps)})`).join(' · ')
-                      : 'Sem atividades detalhadas.'}
+        <!-- Top Tabs dinâmicas por quantidade de alunos + botão "+" no final -->
+        <div class="class-tabs-bar" role="tablist" aria-label="Quantidade de alunos presentes">
+          <div class="class-tabs-scroll">
+            ${tabs.map(tab => {
+              const lbl = formatGroupSizeLabel(tab.nome || tab.group_size);
+              const isAct = activeTab && String(activeTab.id) === String(tab.id);
+              return `<button type="button" class="top-tab ${isAct ? 'active' : ''}" data-action="select-class-tab" data-id="${esc(tab.id)}">${esc(lbl)}</button>`;
+            }).join('')}
+          </div>
+          <button type="button" class="class-tab-add-btn" data-action="open-class-tab-add" data-id="${esc(cls.id)}" title="Adicionar nova quantidade de alunos" aria-label="Adicionar quantidade de alunos">${ICON.plus}</button>
+        </div>
+
+        ${activeTab ? `
+          <div class="class-tab-box">
+            <div class="class-tab-box-head">
+              <div style="min-width:0">
+                <h3 style="margin:0;font-size:1.1rem">${esc(formatGroupSizeLabel(activeTab.nome || activeTab.group_size))}</h3>
+                ${activeTab.descricao ? `<p class="note" style="margin:4px 0 0;color:var(--muted)">${esc(activeTab.descricao)}</p>` : '<p class="note" style="margin:4px 0 0">Sem descrição definida.</p>'}
+              </div>
+              <button type="button" class="kebab-btn ${classTabMenuOpen ? 'active' : ''}" data-action="toggle-class-tab-menu" title="Configurações desta aba" aria-label="Opções do treino">${ICON.moreVert}</button>
+            </div>
+
+            ${classTabMenuOpen ? `
+              <form class="kebab-panel" data-form="class-tab-settings">
+                <input type="hidden" name="class_id" value="${esc(cls.id)}" />
+                <input type="hidden" name="workout_id" value="${esc(activeTab.id)}" />
+                <label class="field">
+                  <span>Editar Nome (quantidade de alunos)</span>
+                  <input name="nome" type="text" required value="${esc(formatGroupSizeLabel(activeTab.nome || activeTab.group_size))}" placeholder="Ex.: 2 alunos" />
+                </label>
+                <label class="field">
+                  <span>Descrição</span>
+                  <input name="descricao" type="text" value="${esc(activeTab.descricao || '')}" placeholder="Ex.: Treino técnico em dupla" />
+                </label>
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                  <button type="button" class="btn danger small" data-action="delete-class-tab" data-id="${esc(activeTab.id)}" data-class-id="${esc(cls.id)}">Excluir</button>
+                  <div style="display:flex;gap:8px">
+                    <button type="button" class="btn ghost small" data-action="toggle-class-tab-menu">Cancelar</button>
+                    <button type="submit" class="btn primary small">${ICON.check}<span>Salvar</span></button>
                   </div>
                 </div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap">
-                  <button type="button" class="btn primary small" data-action="open-class-workout-exec" data-id="${esc(cw.id)}" data-class-id="${esc(cls.id)}">Começar →</button>
-                  <button type="button" class="btn ghost small" data-action="edit-class-workout" data-id="${esc(cw.id)}" data-class-id="${esc(cls.id)}">Editar</button>
-                  <button type="button" class="btn danger small" data-action="del-class-workout" data-id="${esc(cw.id)}" data-class-id="${esc(cls.id)}">Excluir</button>
+              </form>` : ''}
+
+            <div style="display:grid;gap:8px">
+              ${(activeTab.itens || []).length ? activeTab.itens.map((it, idx) => `
+                <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--surface);padding:12px 14px">
+                  <div>
+                    <div class="t">${idx + 1}. ${esc(it.nome)}</div>
+                    <div class="m">${it.series} ${Number(it.series) === 1 ? 'série / bloco' : 'séries / blocos'}${it.reps ? ` · ${esc(it.reps)}` : ''}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:4px">
+                    <button type="button" class="icon-btn" style="color:var(--muted)" data-action="open-edit-class-exercise" data-id="${idx}" data-class-id="${esc(cls.id)}" data-workout-id="${esc(activeTab.id)}" title="Editar exercício" aria-label="Editar exercício">${ICON.edit}</button>
+                    <button type="button" class="icon-btn" data-action="del-class-exercise" data-id="${idx}" data-class-id="${esc(cls.id)}" data-workout-id="${esc(activeTab.id)}" title="Remover exercício" aria-label="Remover exercício">${ICON.trash}</button>
+                  </div>
                 </div>
-              </div>
-            `).join('')}
-          </div>` : `<p class="empty">Nenhum treino pré-definido para <b>${sizeLabels[activeSize]}</b>. Clique em "Adicionar treino para turma".</p>`}
+              `).join('') : '<p class="empty" style="padding:10px 0">Nenhum exercício cadastrado para esta quantidade. Clique em "Adicionar exercício".</p>'}
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;box-shadow:0 -1px 0 var(--line)">
+              <button type="button" class="btn ghost small" data-action="open-add-class-exercise" data-id="${esc(activeTab.id)}" data-class-id="${esc(cls.id)}">${ICON.plus}<span>Adicionar exercício</span></button>
+              <button type="button" class="btn primary small" data-action="open-class-workout-exec" data-id="${esc(activeTab.id)}" data-class-id="${esc(cls.id)}">Começar Treino →</button>
+            </div>
+          </div>` : '<p class="empty">Clique no botão "+" acima para adicionar uma quantidade de alunos.</p>'}
       </div>`;
     }
   }
@@ -2227,24 +2393,21 @@ function renderAlunos() {
   const classesListCard = myClasses.length ? `
   <div class="card">
     <h2>${ICON.trophy} Minhas Turmas (${myClasses.length})</h2>
-    <p class="sub">Turmas criadas para organização de treinos em grupo.</p>
-    <div style="display:grid;gap:12px;margin-top:8px">
+    <p class="sub">Toque em <b>Editar</b> para abrir a turma, visualizar alunos e gerenciar treinos por quantidade.</p>
+    <div style="display:grid;gap:10px;margin-top:8px">
       ${myClasses.map(cls => {
-        const members = (cls.member_ids || [])
-          .map(mid => myStudents.find(s => String(s.id) === String(mid)) || allProfilesList.find(s => String(s.id) === String(mid)))
-          .filter(Boolean);
+        const totalMembers = (cls.member_ids || []).length;
         return `
-        <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2);padding:14px 16px">
-          <div>
-            <div class="plan-name" style="font-size:1.05rem">${esc(cls.nome)}${cls.esporte ? ` <span class="role-chip trainer">${esc(cls.esporte)}</span>` : ''}</div>
-            <div class="plan-focus">${cls.descricao ? `${esc(cls.descricao)} · ` : ''}${members.length} ${members.length === 1 ? 'aluno' : 'alunos'}</div>
-            ${members.length ? `<div class="member-pills">${members.map(m => `<span class="member-pill">${esc(m.nome || m.email)}</span>`).join('')}</div>` : ''}
+        <div class="class-summary-row">
+          <div style="min-width:0">
+            <div class="plan-name" style="font-size:1.05rem">${esc(cls.nome)}</div>
+            <div class="class-summary-meta">
+              ${cls.esporte ? `<span class="role-chip trainer">${esc(cls.esporte)}</span>` : '<span>Modalidade não definida</span>'}
+              <span>·</span>
+              <span>${totalMembers} ${totalMembers === 1 ? 'aluno' : 'alunos'}</span>
+            </div>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            <button type="button" class="btn primary small" data-action="open-class-workouts" data-id="${esc(cls.id)}">Editar Treinos</button>
-            <button type="button" class="btn ghost small" data-action="edit-class" data-id="${esc(cls.id)}">Editar</button>
-            <button type="button" class="btn danger small" data-action="del-class" data-id="${esc(cls.id)}">Excluir</button>
-          </div>
+          <button type="button" class="btn primary small" data-action="open-class-workouts" data-id="${esc(cls.id)}">Editar</button>
         </div>`;
       }).join('')}
     </div>
@@ -2408,17 +2571,18 @@ function startWorkoutExecution(workoutId) {
 }
 
 function startClassWorkoutExecution(classId, classWorkoutId) {
-  const list = classWorkoutsMap[String(classId)] || [];
+  const list = getClassTabs(classId);
   const cw = list.find(x => String(x.id) === String(classWorkoutId));
   if (!cw) return toast('Treino da turma não encontrado.');
   const cls = (S.myClasses || []).find(c => String(c.id) === String(classId))
     || trainerClasses.find(c => String(c.id) === String(classId));
+  const label = formatGroupSizeLabel(cw.nome || cw.group_size);
   activeExecution = {
     kind: 'class',
     workoutId: cw.id,
     classId: String(classId),
-    presentCount: cw.group_size || selectedClassPresentCount || '2',
-    nome: `${cls ? `${cls.nome} · ` : ''}${cw.nome}`,
+    presentCount: label,
+    nome: `${cls ? `${cls.nome} · ` : ''}${label}`,
     foco: cw.foco || (cls?.esporte || 'Treino em Grupo'),
     descricao: cw.descricao || '',
     tipo: 'hiit',
@@ -2627,17 +2791,18 @@ function renderTreinos() {
   const classSectionCard = (() => {
     if (!myClassesList.length) return '';
     const activeCls = myClassesList.find(c => String(c.id) === String(studentSelectedClassId)) || myClassesList[0];
-    const allCW = classWorkoutsMap[String(activeCls.id)] || [];
-    const activeSize = ['2', '3', '4+'].includes(selectedClassPresentCount) ? selectedClassPresentCount : '2';
-    const filteredCW = allCW.filter(w => w.group_size === activeSize);
-    const sizeLabels = { '2': '2 alunos', '3': '3 alunos', '4+': '4 ou mais alunos' };
+    const tabs = getClassTabs(activeCls.id);
+    const activeTab = tabs.find(t => String(t.id) === String(studentSelectedClassWorkoutId)) || tabs[0] || null;
+    if (activeTab && String(studentSelectedClassWorkoutId) !== String(activeTab.id)) {
+      studentSelectedClassWorkoutId = String(activeTab.id);
+    }
 
     return `
     <div class="card">
       <div class="card-head">
         <div>
-          <h2>${ICON.users} Treino da Turma · ${esc(activeCls.nome)}</h2>
-          <p class="sub">Selecione quantos alunos estão presentes agora para listar os treinos pré-definidos pelo treinador.</p>
+          <h2>${ICON.users} Treino da Turma · ${esc(activeCls.nome)}${activeCls.esporte ? ` <span class="role-chip trainer">${esc(activeCls.esporte)}</span>` : ''}</h2>
+          <p class="sub">Selecione quantos alunos estão presentes agora para visualizar o treino definido pelo seu treinador.</p>
         </div>
         ${myClassesList.length > 1 ? `
           <select data-action="select-student-class" style="width:auto;min-width:150px;padding:6px 10px;font-size:.82rem">
@@ -2645,25 +2810,37 @@ function renderTreinos() {
           </select>` : ''}
       </div>
 
-      <div class="top-tabs" role="tablist" aria-label="Alunos presentes" style="margin:8px 0 14px">
-        <button type="button" class="top-tab ${activeSize === '2' ? 'active' : ''}" data-action="set-class-present-count" data-id="2">2 alunos</button>
-        <button type="button" class="top-tab ${activeSize === '3' ? 'active' : ''}" data-action="set-class-present-count" data-id="3">3 alunos</button>
-        <button type="button" class="top-tab ${activeSize === '4+' ? 'active' : ''}" data-action="set-class-present-count" data-id="4+">4 ou mais</button>
+      <div class="class-tabs-bar" role="tablist" aria-label="Alunos presentes">
+        <div class="class-tabs-scroll">
+          ${tabs.map(tab => {
+            const lbl = formatGroupSizeLabel(tab.nome || tab.group_size);
+            const isAct = activeTab && String(activeTab.id) === String(tab.id);
+            return `<button type="button" class="top-tab ${isAct ? 'active' : ''}" data-action="select-student-class-tab" data-id="${esc(tab.id)}">${esc(lbl)}</button>`;
+          }).join('')}
+        </div>
       </div>
 
-      ${filteredCW.length ? `
-        <div style="display:grid;gap:10px">
-          ${filteredCW.map(cw => `
-            <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2);padding:14px">
-              <div>
-                <div class="t"><span class="role-chip trainer" style="margin-right:6px">${sizeLabels[cw.group_size] || cw.group_size}</span><b>${esc(cw.nome)}</b>${cw.foco ? ` — <span style="color:var(--muted)">${esc(cw.foco)}</span>` : ''}</div>
-                ${cw.descricao ? `<div class="m" style="margin-top:3px">${esc(cw.descricao)}</div>` : ''}
-                ${(cw.itens || []).length ? `<div class="m" style="margin-top:4px;color:var(--text)">${cw.itens.map(it => `${esc(it.nome)} (${it.series}x ${esc(it.reps)})`).join(' · ')}</div>` : ''}
-              </div>
-              <button type="button" class="btn primary small" data-action="open-class-workout-exec" data-id="${esc(cw.id)}" data-class-id="${esc(activeCls.id)}">Começar →</button>
+      ${activeTab ? `
+        <div class="class-tab-box">
+          <div class="class-tab-box-head">
+            <div>
+              <h3 style="margin:0;font-size:1.05rem">${esc(formatGroupSizeLabel(activeTab.nome || activeTab.group_size))}</h3>
+              ${activeTab.descricao ? `<p class="note" style="margin:4px 0 0;color:var(--muted)">${esc(activeTab.descricao)}</p>` : ''}
             </div>
-          `).join('')}
-        </div>` : `<p class="empty">Nenhum treino cadastrado para <b>${sizeLabels[activeSize]}</b> nesta turma.</p>`}
+            <button type="button" class="btn primary small" data-action="open-class-workout-exec" data-id="${esc(activeTab.id)}" data-class-id="${esc(activeCls.id)}">Começar →</button>
+          </div>
+          ${(activeTab.itens || []).length ? `
+            <div style="display:grid;gap:8px">
+              ${activeTab.itens.map((it, idx) => `
+                <div class="item" style="grid-template-columns:minmax(0,1fr);background:var(--surface);padding:11px 14px">
+                  <div>
+                    <div class="t">${idx + 1}. ${esc(it.nome)}</div>
+                    <div class="m">${it.series} ${Number(it.series) === 1 ? 'série / bloco' : 'séries / blocos'}${it.reps ? ` · ${esc(it.reps)}` : ''}</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>` : '<p class="empty" style="padding:8px 0">Nenhum exercício cadastrado pelo treinador para esta quantidade ainda.</p>'}
+        </div>` : '<p class="empty">Nenhum treino cadastrado para esta turma ainda.</p>'}
     </div>`;
   })();
 
@@ -3706,6 +3883,7 @@ const ACTIONS = {
     render();
   },
   'edit-class': id => {
+    editingClassWorkoutsId = null;
     editingClassId = String(id);
     showNewClassForm = true;
     showNewStudentForm = false;
@@ -3719,6 +3897,9 @@ const ACTIONS = {
       try { await sb.from('training_classes').delete().eq('id', id); } catch (e) { /* ignora */ }
     }
     saveLocalClasses(trainerClasses.filter(c => String(c.id) !== String(id)));
+    if (String(editingClassWorkoutsId) === String(id)) {
+      editingClassWorkoutsId = null;
+    }
     if (String(editingClassId) === String(id)) {
       editingClassId = null;
       showNewClassForm = false;
@@ -4117,45 +4298,120 @@ const ACTIONS = {
     editingClassWorkoutsId = String(id);
     editingStudentId = null;
     editingStudentSection = null;
+    classStudentsExpanded = false; // lista de alunos sempre inicia fechada
+    classTabMenuOpen = false;
+    const tabs = getClassTabs(id);
+    selectedClassWorkoutId = tabs[0] ? String(tabs[0].id) : '';
     render();
     window.scrollTo({ top: 0 });
   },
   'close-class-workouts': () => {
     editingClassWorkoutsId = null;
+    classStudentsExpanded = false;
+    classTabMenuOpen = false;
     render();
   },
-  'set-class-present-count': id => {
-    selectedClassPresentCount = ['2', '3', '4+'].includes(id) ? id : '2';
+  'toggle-class-students': () => {
+    classStudentsExpanded = !classStudentsExpanded;
     render();
   },
-  'new-class-workout': id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar treinos da turma.');
-    openClassWorkoutDialog(null, id, selectedClassPresentCount);
+  'select-class-tab': id => {
+    selectedClassWorkoutId = String(id);
+    classTabMenuOpen = false;
+    render();
   },
-  'edit-class-workout': (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos da turma.');
-    const classId = btn.dataset.classId;
-    const list = classWorkoutsMap[String(classId)] || [];
-    const cw = list.find(x => String(x.id) === String(id));
-    if (!cw) return toast('Treino da turma não encontrado.');
-    openClassWorkoutDialog(cw, classId, cw.group_size);
+  'select-student-class-tab': id => {
+    studentSelectedClassWorkoutId = String(id);
+    render();
   },
-  'del-class-workout': async (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode excluir treinos da turma.');
+  'open-class-tab-add': id => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode adicionar abas à turma.');
+    openClassTabAddDialog(id);
+  },
+  'close-class-tab-add-dialog': () => $('#class-tab-add-dialog')?.close(),
+  'toggle-class-tab-menu': () => {
+    classTabMenuOpen = !classTabMenuOpen;
+    render();
+  },
+  'delete-class-tab': async (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode excluir abas da turma.');
     const classId = btn.dataset.classId;
-    const list = classWorkoutsMap[String(classId)] || [];
-    const cw = list.find(x => String(x.id) === String(id));
-    if (!cw || !confirm(`Excluir o treino "${cw.nome}" da turma?`)) return;
-    if (sb) {
-      try { await sb.from('class_workouts').delete().eq('id', id); } catch (e) { /* ignora */ }
+    const tabs = getClassTabs(classId);
+    const target = tabs.find(t => String(t.id) === String(id));
+    if (!target) return;
+    const lbl = formatGroupSizeLabel(target.nome || target.group_size);
+    if (!confirm(`Excluir a aba "${lbl}" e seus exercícios?`)) return;
+
+    const currentSaved = Array.isArray(classWorkoutsMap[String(classId)]) ? [...classWorkoutsMap[String(classId)]] : [];
+    if (!currentSaved.length) {
+      // Se ainda eram virtuais, materializa as restantes sem a excluída
+      const remaining = tabs.filter(t => String(t.id) !== String(id));
+      const materialized = [];
+      for (const r of remaining) {
+        let rid = uid();
+        const payload = {
+          class_id: String(classId),
+          trainer_id: currentUserId || null,
+          group_size: r.group_size,
+          nome: r.nome,
+          foco: '',
+          descricao: '',
+          itens: [],
+          ordem: r.ordem,
+        };
+        if (sb && String(classId).length > 10) {
+          try {
+            const { data } = await sb.from('class_workouts').insert(payload).select().single();
+            if (data?.id) rid = data.id;
+          } catch (e) { /* salva local */ }
+        }
+        materialized.push({ id: rid, ...payload });
+      }
+      saveLocalClassWorkouts({ ...classWorkoutsMap, [String(classId)]: materialized });
+    } else {
+      if (sb && String(id).length > 10) {
+        try { await sb.from('class_workouts').delete().eq('id', id); } catch (e) { /* ignora */ }
+      }
+      const nextList = currentSaved.filter(x => String(x.id) !== String(id));
+      saveLocalClassWorkouts({ ...classWorkoutsMap, [String(classId)]: nextList });
     }
-    const nextMap = { ...classWorkoutsMap, [String(classId)]: list.filter(x => String(x.id) !== String(id)) };
-    saveLocalClassWorkouts(nextMap);
+
+    classTabMenuOpen = false;
+    const afterTabs = getClassTabs(classId);
+    selectedClassWorkoutId = afterTabs[0] ? String(afterTabs[0].id) : '';
     render();
-    toast('Treino da turma excluído');
+    toast(`Aba "${lbl}" excluída`);
   },
-  'add-cw-row': () => addCwRow(),
-  'close-class-workout-dialog': () => $('#class-workout-dialog')?.close(),
+  'open-add-class-exercise': (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode adicionar exercícios.');
+    openClassExerciseDialog(btn.dataset.classId, id, -1, null);
+  },
+  'open-edit-class-exercise': (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar exercícios.');
+    const classId = btn.dataset.classId;
+    const workoutId = btn.dataset.workoutId;
+    const idx = Number(id);
+    const tab = getClassTabs(classId).find(t => String(t.id) === String(workoutId));
+    const item = tab?.itens?.[idx];
+    if (!tab || !item) return;
+    openClassExerciseDialog(classId, workoutId, idx, item);
+  },
+  'del-class-exercise': async (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode remover exercícios.');
+    const classId = btn.dataset.classId;
+    const workoutId = btn.dataset.workoutId;
+    const idx = Number(id);
+    const tab = getClassTabs(classId).find(t => String(t.id) === String(workoutId));
+    const item = tab?.itens?.[idx];
+    if (!tab || !item) return;
+    if (!confirm(`Remover o exercício "${item.nome}"?`)) return;
+    const nextItens = (tab.itens || []).filter((_, i) => i !== idx);
+    const saved = await persistClassWorkoutTab(classId, { ...tab, itens: nextItens });
+    selectedClassWorkoutId = String(saved.id);
+    render();
+    toast('Exercício removido');
+  },
+  'close-class-exercise-dialog': () => $('#class-exercise-dialog')?.close(),
   'open-class-workout-exec': (id, btn) => {
     startClassWorkoutExecution(btn.dataset.classId, id);
   },
@@ -4255,86 +4511,98 @@ function openSportWorkoutDialog(sw, targetUserId = '', targetStudentName = '', d
   f.nome.focus();
 }
 
-function addCwRow(item = { nome: '', series: '', reps: '' }) {
-  const row = document.createElement('div');
-  row.className = 'ex-row';
-  row.innerHTML = `<input name="cw-nome" placeholder="Atividade / Drill" value="${esc(item.nome)}" aria-label="Atividade" required />
-    <input name="cw-series" type="number" min="1" max="30" value="${esc(item.series)}" placeholder="Blocos" aria-label="Blocos" required />
-    <input name="cw-reps" value="${esc(item.reps)}" placeholder="Ex: 10 min" aria-label="Meta" required />
-    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover atividade">${ICON.trash}</button>`;
-  $('#cw-rows').appendChild(row);
-  if (!item.nome) row.querySelector('input').focus();
-}
-
-function openClassWorkoutDialog(cw, classId, defaultGroupSize = '') {
-  const f = $('#class-workout-form');
+function openClassTabAddDialog(classId) {
+  const f = $('#class-tab-add-form');
   if (!f) return;
   f.reset();
-  $('#class-workout-dialog-title').textContent = cw ? 'Editar treino da turma' : 'Adicionar treino para a turma';
-  f.cwid.value = cw?.id || '';
   f.class_id.value = classId || '';
-  f.group_size.value = cw?.group_size || defaultGroupSize || '';
-  f.nome.value = cw?.nome || '';
-  f.foco.value = cw?.foco || '';
-  f.descricao.value = cw?.descricao || '';
-  $('#cw-rows').innerHTML = '';
-  (cw?.itens?.length ? cw.itens : [undefined]).forEach(it => addCwRow(it));
-  $('#class-workout-dialog').showModal();
+  $('#class-tab-add-dialog').showModal();
+  f.group_size.focus();
+}
+
+function openClassExerciseDialog(classId, workoutId, exIdx = -1, item = null) {
+  const f = $('#class-exercise-form');
+  if (!f) return;
+  f.reset();
+  $('#class-exercise-dialog-title').textContent = item ? 'Editar exercício' : 'Adicionar exercício';
+  f.class_id.value = classId || '';
+  f.workout_id.value = workoutId || '';
+  f.ex_idx.value = String(exIdx);
+  f.nome.value = item?.nome || '';
+  f.series.value = item?.series ?? '';
+  f.reps.value = item?.reps || '';
+  $('#class-exercise-dialog').showModal();
   f.nome.focus();
 }
 
-/* ---------- Formulários (Supabase Auth + Tabelas PostgreSQL) ---------- */
+/* ---------- Formulários ---------- */
 const FORMS = {
-  'class-workout': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode salvar treinos da turma.');
-    const cwid = (f.cwid.value || '').trim();
+  'class-tab-add': async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode adicionar abas à turma.');
     const classId = (f.class_id.value || '').trim();
-    const groupSize = (f.group_size.value || '').trim();
-    const nome = (f.nome.value || '').trim();
-    const foco = (f.foco.value || '').trim();
+    const rawSize = (f.group_size.value || '').trim();
     const descricao = (f.descricao.value || '').trim();
-    if (!groupSize) return toast('Selecione para quantos alunos é este treino (2, 3 ou 4+).');
-    if (!nome) return toast('Informe o nome do treino.');
-
-    const itens = $$('.ex-row', f).map(r => ({
-      nome: r.querySelector('[name="cw-nome"]').value.trim(),
-      series: Math.max(1, +r.querySelector('[name="cw-series"]').value || 1),
-      reps: r.querySelector('[name="cw-reps"]').value.trim() || '',
-    })).filter(it => it.nome);
-
-    const list = [...(classWorkoutsMap[String(classId)] || [])];
-    const existing = cwid ? list.find(x => String(x.id) === String(cwid)) : null;
-    let savedId = existing?.id || uid();
-
-    if (sb) {
-      try {
-        if (existing && String(existing.id).length > 10) {
-          await sb.from('class_workouts').update({ group_size: groupSize, nome, foco, descricao, itens }).eq('id', existing.id);
-        } else {
-          const { data: row } = await sb.from('class_workouts').insert({
-            class_id: classId,
-            trainer_id: currentUserId || null,
-            group_size: groupSize,
-            nome,
-            foco,
-            descricao,
-            itens,
-            ordem: list.length + 1,
-          }).select().single();
-          if (row?.id) savedId = row.id;
-        }
-      } catch (e) { /* salva local */ }
-    }
-
-    const obj = { id: savedId, class_id: classId, trainer_id: currentUserId || null, group_size: groupSize, nome, foco, descricao, itens };
-    const nextList = existing
-      ? list.map(x => (String(x.id) === String(existing.id) ? obj : x))
-      : [...list, obj];
-    saveLocalClassWorkouts({ ...classWorkoutsMap, [String(classId)]: nextList });
-    selectedClassPresentCount = groupSize;
-    $('#class-workout-dialog')?.close();
+    if (!rawSize) return toast('Informe o número de alunos para este treino.');
+    const label = formatGroupSizeLabel(rawSize);
+    const saved = await persistClassWorkoutTab(classId, {
+      id: '',
+      group_size: label,
+      nome: label,
+      descricao,
+      itens: [],
+    });
+    selectedClassWorkoutId = String(saved.id);
+    classTabMenuOpen = false;
+    $('#class-tab-add-dialog')?.close();
     render();
-    toast(existing ? 'Treino da turma atualizado' : 'Treino adicionado à turma');
+    toast(`Aba "${label}" adicionada`);
+  },
+
+  'class-tab-settings': async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar esta aba.');
+    const classId = (f.class_id.value || '').trim();
+    const workoutId = (f.workout_id.value || '').trim();
+    const rawNome = (f.nome.value || '').trim();
+    const descricao = (f.descricao.value || '').trim();
+    if (!rawNome) return toast('Informe o nome / número de alunos.');
+    const tab = getClassTabs(classId).find(t => String(t.id) === String(workoutId));
+    if (!tab) return;
+    const label = formatGroupSizeLabel(rawNome);
+    const saved = await persistClassWorkoutTab(classId, {
+      ...tab,
+      group_size: label,
+      nome: label,
+      descricao,
+    });
+    selectedClassWorkoutId = String(saved.id);
+    classTabMenuOpen = false;
+    render();
+    toast('Configurações da aba salvas');
+  },
+
+  'class-exercise': async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode salvar exercícios da turma.');
+    const classId = (f.class_id.value || '').trim();
+    const workoutId = (f.workout_id.value || '').trim();
+    const exIdx = Number(f.ex_idx.value);
+    const nome = (f.nome.value || '').trim();
+    const series = Math.max(1, Number(f.series.value) || 1);
+    const reps = (f.reps.value || '').trim();
+    if (!nome) return toast('Informe o nome do exercício.');
+    const tab = getClassTabs(classId).find(t => String(t.id) === String(workoutId));
+    if (!tab) return;
+    const itens = Array.isArray(tab.itens) ? [...tab.itens] : [];
+    const entry = { nome, series, reps };
+    if (exIdx >= 0 && exIdx < itens.length) {
+      itens[exIdx] = entry;
+    } else {
+      itens.push(entry);
+    }
+    const saved = await persistClassWorkoutTab(classId, { ...tab, itens });
+    selectedClassWorkoutId = String(saved.id);
+    $('#class-exercise-dialog')?.close();
+    render();
+    toast(exIdx >= 0 ? 'Exercício atualizado' : 'Exercício adicionado à turma');
   },
 
   'trainer-save-class': async f => {

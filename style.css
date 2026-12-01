@@ -106,9 +106,10 @@ svg { display: block; }
 
 .topbar {
   display: flex; justify-content: space-between; align-items: flex-start;
-  gap: 12px; margin-bottom: 22px; flex-wrap: wrap;
+  gap: 12px; margin-bottom: 22px; flex-wrap: nowrap;
 }
-.topbar-left { display: grid; gap: 2px; min-width: 0; }
+.topbar-left { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.topbar-right { display: flex; align-items: center; gap: 10px; flex: none; flex-shrink: 0; }
 .topbar-profile {
   display: inline-flex; align-items: center; gap: 10px;
   margin-bottom: 6px; cursor: pointer; width: fit-content;
@@ -828,6 +829,148 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
   object-fit: cover;
   border-radius: 12px;
   border: 1px solid var(--line);
+}
+
+/* ---------- Turma: Top Tabs dinâmicas com +, menu 3 pontos e lista expansível ---------- */
+.class-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-2);
+  padding: 5px;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  margin: 10px 0 14px;
+}
+.class-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.class-tabs-scroll::-webkit-scrollbar { display: none; }
+.class-tabs-scroll .top-tab {
+  white-space: nowrap;
+  flex: none;
+  padding: 9px 14px;
+}
+.class-tab-add-btn {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 10px;
+  border: 0;
+  cursor: pointer;
+  background: var(--surface-2);
+  color: var(--lime);
+  box-shadow: inset 0 0 0 1px hsl(78 82% 58% / .32);
+  display: grid;
+  place-items: center;
+  transition: background .2s, transform .15s;
+}
+.class-tab-add-btn:hover { background: hsl(78 82% 58% / .16); }
+.class-tab-add-btn:active { transform: scale(.95); }
+
+.class-accordion {
+  border-radius: 14px;
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.class-accordion-head {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: .92rem;
+}
+.class-accordion-head:hover { background: hsl(220 15% 96% / .04); }
+.class-accordion-chevron {
+  transition: transform .2s ease;
+  display: inline-flex;
+  color: var(--muted);
+}
+.class-accordion.open .class-accordion-chevron { transform: rotate(180deg); }
+.class-accordion-body {
+  padding: 0 16px 14px;
+  display: grid;
+  gap: 8px;
+  box-shadow: inset 0 1px 0 var(--line);
+  padding-top: 12px;
+}
+
+.class-tab-box {
+  position: relative;
+  border-radius: 16px;
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  padding: 16px;
+  display: grid;
+  gap: 14px;
+}
+.class-tab-box-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.kebab-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 0;
+  cursor: pointer;
+  flex: none;
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: grid;
+  place-items: center;
+  transition: background .2s, color .2s;
+}
+.kebab-btn:hover, .kebab-btn.active {
+  background: hsl(78 82% 58% / .16);
+  color: var(--lime);
+}
+.kebab-panel {
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+  animation: screenIn .2s ease;
+}
+.class-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.class-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: .8rem;
+  color: var(--muted);
 }
 
 /* ---------- Configurações: Lista de opções ---------- */

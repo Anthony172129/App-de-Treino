@@ -216,31 +216,50 @@
     </form>
   </dialog>
 
-  <!-- Diálogo para Criar/Editar Treino de Turma (para 2, 3, 4 ou mais alunos) -->
-  <dialog id="class-workout-dialog" class="dialog">
-    <form id="class-workout-form" method="dialog" data-form="class-workout">
-      <h2 id="class-workout-dialog-title">Adicionar treino para a turma</h2>
-      <p class="sub" style="margin-bottom:8px">Defina para quantos alunos presentes este treino será listado e adicione as atividades.</p>
-      <input type="hidden" name="cwid" />
+  <!-- Diálogo para Adicionar Nova Quantidade de Alunos (Top Tab da Turma) -->
+  <dialog id="class-tab-add-dialog" class="dialog" style="width:min(440px,calc(100vw - 20px))">
+    <form id="class-tab-add-form" method="dialog" data-form="class-tab-add">
+      <h2 id="class-tab-add-title">Adicionar quantidade de alunos</h2>
       <input type="hidden" name="class_id" />
       <label class="field">
-        <span>Adicionar treino para *</span>
-        <select name="group_size" id="cwf-group-size" required>
-          <option value="">— Selecione a quantidade de alunos —</option>
-          <option value="2">2 alunos</option>
-          <option value="3">3 alunos</option>
-          <option value="4+">4 ou mais alunos</option>
-        </select>
+        <span>Número de alunos para este treino *</span>
+        <input name="group_size" id="cta-group-size" type="text" required placeholder="Ex.: 5 alunos (ou apenas 5)" />
       </label>
-      <label class="field"><span>Nome do treino *</span><input name="nome" id="cwf-nome" required placeholder="Ex.: Roda de Passe e Finalização" /></label>
-      <label class="field"><span>Foco / Objetivo</span><input name="foco" id="cwf-foco" placeholder="Ex.: Dinâmica coletiva e finalização" /></label>
-      <label class="field"><span>Observações (opcional)</span><input name="descricao" id="cwf-descricao" placeholder="Ex.: Alternar duplas a cada 5 minutos" /></label>
-      <div class="ex-head"><span>Atividade / Drill</span><span>Blocos</span><span>Meta / Tempo</span><span></span></div>
-      <div id="cw-rows" class="ex-rows"></div>
-      <button type="button" class="btn ghost small" data-action="add-cw-row">+ Adicionar atividade</button>
+      <label class="field">
+        <span>Descrição (opcional)</span>
+        <input name="descricao" id="cta-descricao" type="text" placeholder="Ex.: Treino coletivo em quadra reduzida" />
+      </label>
       <div class="dialog-actions">
-        <button type="button" class="btn ghost" data-action="close-class-workout-dialog">Cancelar</button>
-        <button type="submit" class="btn primary">Salvar treino da turma</button>
+        <button type="button" class="btn ghost" data-action="close-class-tab-add-dialog">Cancelar</button>
+        <button type="submit" class="btn primary">Adicionar aba</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Diálogo para Adicionar / Editar Exercício da Turma -->
+  <dialog id="class-exercise-dialog" class="dialog" style="width:min(480px,calc(100vw - 20px))">
+    <form id="class-exercise-form" method="dialog" data-form="class-exercise">
+      <h2 id="class-exercise-dialog-title">Adicionar exercício</h2>
+      <input type="hidden" name="class_id" />
+      <input type="hidden" name="workout_id" />
+      <input type="hidden" name="ex_idx" />
+      <label class="field">
+        <span>Nome do exercício / atividade *</span>
+        <input name="nome" id="cex-nome" type="text" required placeholder="Ex.: Passe e infiltração" />
+      </label>
+      <div class="row-2">
+        <label class="field">
+          <span>Séries / Blocos *</span>
+          <input name="series" id="cex-series" type="number" min="1" max="50" required placeholder="Ex.: 3" />
+        </label>
+        <label class="field">
+          <span>Meta / Tempo / Reps *</span>
+          <input name="reps" id="cex-reps" type="text" required placeholder="Ex.: 10 min ou 12 reps" />
+        </label>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-action="close-class-exercise-dialog">Cancelar</button>
+        <button type="submit" class="btn primary">Salvar exercício</button>
       </div>
     </form>
   </dialog>
