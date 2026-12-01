@@ -194,8 +194,11 @@ let currentArea = 'app';
 let route = 'inicio';
 let adminRoute = 'users';
 let adminPreviewRole = 'user'; // 'user' | 'trainer' — ponto de vista selecionado pelo Admin no /app
-let settingsTab = 'lembretes'; // 'lembretes' | 'conta'
-let nutriTab = 'tudo';         // 'tudo' | 'agua' | 'calorias'
+let settingsTab = null;        // null (lista de opções) | 'lembretes' | 'conta'
+let previousRouteBeforeSettings = 'inicio';
+let nutriTab = 'resumo';       // 'resumo' | 'agua' | 'calorias'
+let studentMeasuresMap = {};
+let activeStudentMeasuresId = null;
 
 // Retorna o papel efetivo no /app (permite ao Admin simular visão de Aluno ou de Personal Trainer)
 function getEffectiveRole() {
@@ -615,6 +618,29 @@ async function fetchAllProfilesForAdminOrTrainer() {
         });
         studentWorkoutsMap = grouped;
       }
+      const { data: allM, error: mErr } = await sb
+        .from('body_measurements')
+        .select('*')
+        .order('data', { ascending: false });
+      if (!mErr && allM) {
+        const mGrouped = {};
+        allM.forEach(m => {
+          const uidKey = String(m.user_id);
+          (mGrouped[uidKey] ||= []).push({
+            id: m.id,
+            user_id: m.user_id,
+            data: String(m.data),
+            peso: m.peso != null ? Number(m.peso) : undefined,
+            cintura: m.cintura != null ? Number(m.cintura) : undefined,
+            quadril: m.quadril != null ? Number(m.quadril) : undefined,
+            peito: m.peito != null ? Number(m.peito) : undefined,
+            braco: m.braco != null ? Number(m.braco) : undefined,
+            coxa: m.coxa != null ? Number(m.coxa) : undefined,
+            gordura: m.gordura != null ? Number(m.gordura) : undefined,
+          });
+        });
+        studentMeasuresMap = mGrouped;
+      }
       if (allProfilesList.length) return allProfilesList;
     } catch (e) { /* fallback local */ }
   }
@@ -627,16 +653,20 @@ async function fetchAllProfilesForAdminOrTrainer() {
     role: a.role || 'user',
     trainer_id: a.trainer_id || null,
     peso: a.peso || 75,
+    altura_m: a.altura_m || 1.75,
     meta_agua: a.meta_agua || 2650,
     pontuacao: a.pontuacao || 0,
   }));
 
   const localMap = {};
+  const localMeasures = {};
   allProfilesList.forEach(u => {
     const st = loadUserState(u.email);
     localMap[String(u.id)] = st.workouts || [];
+    localMeasures[String(u.id)] = st.measures || [];
   });
   studentWorkoutsMap = localMap;
+  studentMeasuresMap = localMeasures;
   return allProfilesList;
 }
 
@@ -1361,7 +1391,10 @@ function renderAlunos() {
                 <div class="plan-name" style="font-size:1.1rem">${esc(st.nome || 'Aluno')} <span class="role-chip user">Aluno</span></div>
                 <div class="plan-focus">${esc(st.email || '')} · ${st.peso || 75} kg · ${st.altura_m || 1.75} m · Meta água: ${fmt(st.meta_agua || 2650)} ml · <b class="c-lime">${fmt(st.pontuacao || 0)} pts</b></div>
               </div>
-              <button class="btn primary small" data-action="prescribe-workout" data-id="${esc(st.id)}" data-name="${esc(st.nome || st.email)}">${ICON.plus}<span>Adicionar Plano de Treino</span></button>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button class="btn body small" data-action="open-student-measures" data-id="${esc(st.id)}">Medidas do Aluno</button>
+                <button class="btn primary small" data-action="prescribe-workout" data-id="${esc(st.id)}" data-name="${esc(st.nome || st.email)}">${ICON.plus}<span>Adicionar Plano de Treino</span></button>
+              </div>
             </div>
 
             <div class="group-title" style="margin-top:6px">
@@ -1393,6 +1426,58 @@ function renderAlunos() {
       </div>
     ` : '<p class="empty">Você ainda não cadastrou nenhum aluno. Utilize o formulário acima para registrar seu primeiro aluno.</p>'}
   </div>`;
+}
+
+function openStudentMeasuresDialog(studentId) {
+  const st = allProfilesList.find(u => String(u.id) === String(studentId));
+  if (!st) return toast('Aluno não encontrado.');
+  activeStudentMeasuresId = String(st.id);
+  const ms = [...(studentMeasuresMap[String(st.id)] || [])].sort((a, b) => b.data.localeCompare(a.data));
+  const fields = [['peso', 'Peso', 'kg'], ['cintura', 'Cintura', 'cm'], ['quadril', 'Quadril', 'cm'], ['peito', 'Peito', 'cm'], ['braco', 'Braço', 'cm'], ['coxa', 'Coxa', 'cm'], ['gordura', '% Gordura', '%']];
+  const alturaM = (Number(st.altura_m) || +(Number(st.altura || 175) / 100).toFixed(2)).toFixed(2);
+
+  const box = $('#student-measures-content');
+  if (!box) return;
+  box.innerHTML = `
+    <div class="card-head" style="margin-bottom:8px">
+      <div>
+        <h2 style="margin:0">Medidas de ${esc(st.nome || st.email)}</h2>
+        <p class="sub" style="margin:4px 0 0">Apenas o Personal Trainer pode editar o perfil físico e registrar medidas do aluno.</p>
+      </div>
+      <button type="button" class="btn ghost small" data-action="close-student-measures">Fechar</button>
+    </div>
+
+    <form class="form" data-form="student-profile" style="margin-bottom:14px;padding-bottom:14px;box-shadow:0 1px 0 var(--line)">
+      <input type="hidden" name="student_id" value="${esc(st.id)}" />
+      <div class="row">
+        <label class="field"><span>Altura (m)</span><input name="altura_m" type="number" step="0.01" min="1.00" max="2.50" value="${alturaM}" required /></label>
+        <label class="field"><span>Peso atual (kg)</span><input name="peso" type="number" step="0.1" min="25" max="300" value="${Number(st.peso) || 75}" required /></label>
+        <label class="field"><span>Objetivo</span>
+          <select name="objetivo">
+            <option value="perder" ${st.objetivo === 'perder' ? 'selected' : ''}>Perder peso</option>
+            <option value="manter" ${(st.objetivo || 'manter') === 'manter' ? 'selected' : ''}>Manter o peso</option>
+            <option value="ganhar" ${st.objetivo === 'ganhar' ? 'selected' : ''}>Ganhar massa</option>
+          </select>
+        </label>
+      </div>
+      <div><button type="submit" class="btn ghost small">${ICON.check}<span>Atualizar dados físicos do aluno</span></button></div>
+    </form>
+
+    <form class="form" data-form="student-measure" style="margin-bottom:16px">
+      <input type="hidden" name="student_id" value="${esc(st.id)}" />
+      <label class="field"><span>Data da avaliação</span><input name="data" type="date" value="${dkey()}" max="${dkey()}" required /></label>
+      <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" type="number" step="0.1" min="0" max="400" ${f === 'peso' ? `value="${Number(st.peso) || 75}"` : ''} /></label>`).join('')}</div>
+      <div><button type="submit" class="btn body small">${ICON.plus}<span>Registrar medidas para ${esc((st.nome || 'Aluno').split(' ')[0])}</span></button></div>
+    </form>
+
+    <div class="group-title"><span>Histórico de medidas (${ms.length})</span></div>
+    ${ms.length ? `<div class="table-wrap" style="max-height:220px;overflow-y:auto"><table>
+      <thead><tr><th>Data</th>${fields.map(f => `<th>${f[1]}</th>`).join('')}<th></th></tr></thead>
+      <tbody>${ms.map(m => `<tr><td>${parseKey(m.data).toLocaleDateString('pt-BR')}</td>${fields.map(f => `<td>${m[f[0]] != null && m[f[0]] !== '' ? m[f[0]] : '—'}</td>`).join('')}<td><button type="button" class="icon-btn" data-action="del-student-measure" data-id="${esc(m.id)}" data-student-id="${esc(st.id)}" aria-label="Remover">${ICON.trash}</button></td></tr>`).join('')}</tbody>
+    </table></div>` : '<p class="empty" style="padding:10px 0">Nenhuma medida registrada para este aluno ainda.</p>'}`;
+
+  const dlg = $('#student-measures-dialog');
+  if (dlg && !dlg.open) dlg.showModal();
 }
 
 /* ---------- Tela: Metas (início — com Calendário de Treinos integrado) ---------- */
@@ -1660,8 +1745,53 @@ function renderNutricao() {
       <ul class="list">${items.map(m => `<li class="item"><div><div class="t">${esc(m.nome)}</div><div class="m">${m.prot ? `${fmt(m.prot)} g proteína · ` : ''}${m.hora}</div></div><div class="val">${fmt(m.kcal)} kcal</div>${del('del-meal', m.id)}</li>`).join('')}</ul>`;
   }).join('');
 
-  const showWater = nutriTab === 'tudo' || nutriTab === 'agua';
-  const showFood = nutriTab === 'tudo' || nutriTab === 'calorias';
+  const summarySection = `
+  <div class="nutri-summary-grid">
+    <div class="card nutri-summary-card">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:8px">
+          ${ICON.dropInline}
+          <h2 style="margin:0">Hidratação</h2>
+        </div>
+        <b class="c-water">${Math.round(wPct * 100)}%</b>
+      </div>
+      <div class="water-num" style="font-size:clamp(1.4rem,3.6vw,2.1rem)">${fmt(drank)} <small>/ ${fmt(wGoal)} ml</small></div>
+      ${bar(wPct, 'var(--water)')}
+      <p class="note" style="margin:0">${drank >= wGoal
+        ? 'Meta de água batida hoje.'
+        : `Faltam ${fmt(wGoal - drank)} ml (~${Math.ceil((wGoal - drank) / 250)} copos).`}</p>
+      <div style="display:grid;gap:6px;margin-top:4px">
+        <div class="m">No treino hoje: <b class="c-water">${fmt(drankInWorkout)} ml</b> / ${fmt(todaySweatNeed)} ml</div>
+        <div class="m">Registros hoje: <b>${water.length}</b></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+        <button type="button" class="btn water small" data-action="add-water" data-id="250">+250 ml</button>
+        <button type="button" class="btn ghost small" data-action="set-nutri-tab" data-id="agua">Ver detalhes →</button>
+      </div>
+    </div>
+
+    <div class="card nutri-summary-card">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:8px">
+          ${ICON.fireInline}
+          <h2 style="margin:0">Alimentação</h2>
+        </div>
+        <b class="c-food">${Math.round((eaten / cGoal) * 100)}%</b>
+      </div>
+      <div class="water-num" style="font-size:clamp(1.4rem,3.6vw,2.1rem)">${fmt(eaten)} <small>/ ${fmt(cGoal)} kcal</small></div>
+      ${bar(eaten / cGoal, eaten > cGoal * 1.1 ? 'var(--danger)' : 'var(--food)')}
+      <p class="note" style="margin:0">${left >= 0
+        ? `Restam ${fmt(left)} kcal para a meta diária.`
+        : `${fmt(Math.abs(left))} kcal acima da meta diária.`}</p>
+      <div style="display:grid;gap:6px;margin-top:4px">
+        <div class="m">Proteína: <b class="c-food">${fmt(prot)} g</b> / ${pg} g</div>
+        <div class="m">Refeições hoje: <b>${meals.length}</b></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+        <button type="button" class="btn food small" data-action="set-nutri-tab" data-id="calorias">Registrar alimento →</button>
+      </div>
+    </div>
+  </div>`;
 
   const waterSection = `
   <div class="card water-hero">
@@ -1757,20 +1887,20 @@ function renderNutricao() {
     </div>
   </div>`;
 
+  const activeTab = ['resumo', 'agua', 'calorias'].includes(nutriTab) ? nutriTab : 'resumo';
   return `${setupBanner()}
-  <div class="sub-tabs" role="tablist" aria-label="Filtro de Nutrição">
-    <button type="button" class="sub-tab ${nutriTab === 'tudo' ? 'active' : ''}" data-action="set-nutri-tab" data-id="tudo">Tudo</button>
-    <button type="button" class="sub-tab ${nutriTab === 'agua' ? 'active' : ''}" data-action="set-nutri-tab" data-id="agua">${ICON.dropInline}<span>Hidratação (${fmt(drank)} ml)</span></button>
-    <button type="button" class="sub-tab ${nutriTab === 'calorias' ? 'active' : ''}" data-action="set-nutri-tab" data-id="calorias">${ICON.fireInline}<span>Alimentação (${fmt(eaten)} kcal)</span></button>
+  <div class="top-tabs" role="tablist" aria-label="Abas de Nutrição">
+    <button type="button" class="top-tab ${activeTab === 'resumo' ? 'active' : ''}" data-action="set-nutri-tab" data-id="resumo">Resumo</button>
+    <button type="button" class="top-tab ${activeTab === 'agua' ? 'active' : ''}" data-action="set-nutri-tab" data-id="agua">${ICON.dropInline}<span>Hidratação</span></button>
+    <button type="button" class="top-tab ${activeTab === 'calorias' ? 'active' : ''}" data-action="set-nutri-tab" data-id="calorias">${ICON.fireInline}<span>Alimentação</span></button>
   </div>
-  ${showWater ? waterSection : ''}
-  ${showFood ? foodSection : ''}`;
+  ${activeTab === 'resumo' ? summarySection : activeTab === 'agua' ? waterSection : foodSection}`;
 }
 
-/* ---------- Tela: Configurações (Lembretes + Conta) ---------- */
-function renderAvatarHtml(large = false) {
+/* ---------- Tela: Configurações (Lista -> Lembretes / Conta) ---------- */
+function renderAvatarHtml(size = 'sm') {
   const p = P();
-  const cls = large ? 'avatar-slot lg' : 'avatar-slot';
+  const cls = size === 'xl' ? 'avatar-slot xl' : (size === 'lg' || size === true) ? 'avatar-slot lg' : 'avatar-slot';
   if (p.avatarUrl) {
     return `<div class="${cls}"><img src="${esc(p.avatarUrl)}" alt="Foto de perfil" /></div>`;
   }
@@ -1789,7 +1919,43 @@ function renderConfiguracoes() {
   const mealTimes = Array.isArray(notif.mealTimes) && notif.mealTimes.length ? [...notif.mealTimes].sort() : ['08:00', '12:00', '16:00', '20:00'];
   const workoutTime = notif.workoutTime || '18:00';
 
+  // Lista principal de opções de Configurações
+  if (!settingsTab) {
+    const activeRemindersCount = [waterOn, mealOn, workoutOn].filter(Boolean).length;
+    return `
+    <div class="settings-list">
+      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="lembretes">
+        <div class="settings-item-left">
+          <div class="settings-item-icon">${ICON.bell}</div>
+          <div>
+            <div class="settings-item-title">Lembretes</div>
+            <div class="settings-item-sub">Hidratação (timer), Alimentação e Treino (despertador) · ${activeRemindersCount} de 3 ativos</div>
+          </div>
+        </div>
+        <span class="settings-chevron">›</span>
+      </button>
+
+      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="conta">
+        <div class="settings-item-left">
+          <div class="settings-item-icon">${ICON.user}</div>
+          <div>
+            <div class="settings-item-title">Conta</div>
+            <div class="settings-item-sub">Foto de perfil, informações da conta e sair</div>
+          </div>
+        </div>
+        <span class="settings-chevron">›</span>
+      </button>
+    </div>`;
+  }
+
+  const backBar = `
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+    <button type="button" class="btn ghost small" data-action="set-settings-tab" data-id="menu">← Voltar para Configurações</button>
+    <span class="note" style="margin:0">${settingsTab === 'lembretes' ? 'Configurações · Lembretes' : 'Configurações · Conta'}</span>
+  </div>`;
+
   const lembretesView = `
+  ${backBar}
   <div class="card">
     <div class="card-head">
       <div>
@@ -1895,11 +2061,12 @@ function renderConfiguracoes() {
   </div>`;
 
   const contaView = `
+  ${backBar}
   <div class="card">
     <h2>${ICON.user} Minha Conta & Foto de Perfil</h2>
     <p class="sub">Personalize sua foto de perfil exibida no canto superior esquerdo e gerencie sua sessão.</p>
     <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:18px">
-      ${renderAvatarHtml(true)}
+      ${renderAvatarHtml('lg')}
       <div style="display:grid;gap:6px">
         <div style="font-family:var(--font-display);font-weight:700;font-size:1.15rem">${esc(S.profile.nome || currentUserEmail)}</div>
         <div class="note" style="margin:0">${esc(currentUserEmail)} · Perfil: <b>${esc(getEffectiveRole().toUpperCase())}</b></div>
@@ -1922,12 +2089,7 @@ function renderConfiguracoes() {
     </div>
   </div>`;
 
-  return `
-  <div class="sub-tabs" role="tablist" aria-label="Seções de Configurações">
-    <button type="button" class="sub-tab ${settingsTab === 'lembretes' ? 'active' : ''}" data-action="set-settings-tab" data-id="lembretes">${ICON.bell}<span>Lembretes</span></button>
-    <button type="button" class="sub-tab ${settingsTab === 'conta' ? 'active' : ''}" data-action="set-settings-tab" data-id="conta">${ICON.user}<span>Conta</span></button>
-  </div>
-  ${settingsTab === 'lembretes' ? lembretesView : contaView}`;
+  return settingsTab === 'lembretes' ? lembretesView : contaView;
 }
 
 /* ---------- Tela: Medidas ---------- */
@@ -1939,6 +2101,16 @@ function renderMedidas() {
   const rcq = last.cintura && last.quadril ? (last.cintura / last.quadril).toFixed(2).replace('.', ',') : '—';
   const dob = p.nascimento || { dia: 1, mes: 1, ano: 2000 };
   const alturaM = (p.altura_m || +(p.altura / 100).toFixed(2)).toFixed(2);
+  const canEditMeasures = getEffectiveRole() === 'trainer' || getEffectiveRole() === 'admin';
+
+  const atividadeLabel = {
+    1.2: 'Sedentário',
+    1.375: 'Leve (1–3 treinos/sem)',
+    1.55: 'Moderado (3–5 treinos/sem)',
+    1.725: 'Intenso (6–7 treinos/sem)',
+    1.9: 'Atleta (2× ao dia)',
+  }[+p.atividade] || 'Moderado';
+  const objetivoLabel = { perder: 'Perder peso', manter: 'Manter o peso', ganhar: 'Ganhar massa' }[p.objetivo] || 'Manter o peso';
 
   const fields = [['peso', 'Peso', 'kg'], ['cintura', 'Cintura', 'cm'], ['quadril', 'Quadril', 'cm'], ['peito', 'Peito', 'cm'], ['braco', 'Braço', 'cm'], ['coxa', 'Coxa', 'cm'], ['gordura', '% Gordura', '%']];
   const cell = (m, i, f) => {
@@ -1953,7 +2125,7 @@ function renderMedidas() {
   };
 
   const pts = [...S.measures].filter(m => m.peso).sort((a, b) => a.data.localeCompare(b.data)).slice(-12);
-  let spark = '<p class="empty">Registre o peso em pelo menos 2 datas para ver o gráfico de evolução.</p>';
+  let spark = '<p class="empty">Aguardando pelo menos 2 registros de peso para exibir o gráfico de evolução.</p>';
   if (pts.length > 1) {
     const ws = pts.map(m => +m.peso), mn = Math.min(...ws) - 1, mx = Math.max(...ws) + 1;
     const xy = ws.map((w, i) => [(i / (ws.length - 1)) * 300, 80 - ((w - mn) / (mx - mn)) * 70]);
@@ -1965,11 +2137,10 @@ function renderMedidas() {
     </svg><p class="note">${pts[0].peso} kg → ${pts[pts.length - 1].peso} kg nos últimos ${pts.length} registros</p>`;
   }
 
-  return `
-  <div class="grid-2">
+  const profileCard = canEditMeasures ? `
     <div class="card">
-      <h2>Meu perfil (${esc(p.nome || currentUserEmail)}) <span class="role-chip ${esc(p.role)}">${esc(p.role)}</span></h2>
-      <p class="sub">Idade calculada automaticamente: <b>${p.idade} anos</b> · Conta: ${esc(currentUserEmail)}</p>
+      <h2>Meu perfil (${esc(p.nome || currentUserEmail)}) <span class="role-chip ${esc(getEffectiveRole())}">${esc(getEffectiveRole())}</span></h2>
+      <p class="sub">Idade calculada automaticamente: <b>${p.idade} anos</b> · Para editar medidas de um aluno, abra <b>Meus Alunos → Medidas do Aluno</b>.</p>
       <form class="form" data-form="profile" id="profile-form">
         <label class="field"><span>Nome completo</span><input name="nome" id="pf-nome" type="text" value="${esc(p.nome || '')}" required /></label>
         <div class="field">
@@ -1999,7 +2170,23 @@ function renderMedidas() {
         </select></label>
         <button class="btn body" id="profile-save">Salvar perfil no Supabase</button>
       </form>
-    </div>
+    </div>` : `
+    <div class="card">
+      <h2>Avaliação Física (${esc(p.nome || currentUserEmail)})</h2>
+      <p class="sub">Visualização somente leitura. Suas medidas corporais e dados físicos são registrados e atualizados pelo seu Personal Trainer.</p>
+      <div class="grid-3" style="grid-template-columns:1fr 1fr">
+        ${stat('Peso atual', String(p.peso).replace('.', ','), 'kg')}
+        ${stat('Altura', alturaM.replace('.', ','), 'm')}
+        ${stat('Idade', p.idade, 'anos')}
+        ${stat('Sexo', p.sexo === 'f' ? 'Feminino' : 'Masculino', '')}
+        ${stat('Objetivo', objetivoLabel, '')}
+        ${stat('Atividade', atividadeLabel, '')}
+      </div>
+    </div>`;
+
+  return `
+  <div class="grid-2">
+    ${profileCard}
     <div style="display:grid;gap:20px;align-content:start">
       <div class="card">
         <h2>IMC</h2>
@@ -2020,6 +2207,7 @@ function renderMedidas() {
     </div>
   </div>
 
+  ${canEditMeasures ? `
   <div class="grid-2">
     <div class="card">
       <h2>Registrar medidas (<code>body_measurements</code>)</h2><p class="sub">Meça sempre no mesmo horário, de preferência em jejum.</p>
@@ -2032,13 +2220,16 @@ function renderMedidas() {
     <div class="card">
       <h2>Evolução do peso</h2>${spark}
     </div>
-  </div>
+  </div>` : `
+  <div class="card">
+    <h2>Evolução do peso</h2>${spark}
+  </div>`}
 
   <div class="card">
-    <h2>Histórico de medidas</h2><p class="sub">Diferenças em relação à medição anterior.</p>
+    <h2>Histórico de medidas</h2><p class="sub">Diferenças em relação à medição anterior.${canEditMeasures ? '' : ' Atualizado pelo seu Personal Trainer.'}</p>
     ${ms.length ? `<div class="table-wrap"><table>
-      <thead><tr><th>Data</th>${fields.map(f => `<th>${f[1]}</th>`).join('')}<th></th></tr></thead>
-      <tbody>${ms.map((m, i) => `<tr><td>${parseKey(m.data).toLocaleDateString('pt-BR')}</td>${fields.map(f => cell(m, i, f[0])).join('')}<td>${del('del-measure', m.id)}</td></tr>`).join('')}</tbody>
+      <thead><tr><th>Data</th>${fields.map(f => `<th>${f[1]}</th>`).join('')}${canEditMeasures ? '<th></th>' : ''}</tr></thead>
+      <tbody>${ms.map((m, i) => `<tr><td>${parseKey(m.data).toLocaleDateString('pt-BR')}</td>${fields.map(f => cell(m, i, f[0])).join('')}${canEditMeasures ? `<td>${del('del-measure', m.id)}</td>` : ''}</tr>`).join('')}</tbody>
     </table></div>` : '<p class="empty">Nenhuma medida registrada ainda.</p>'}
   </div>`;
 }
@@ -2242,8 +2433,15 @@ function go() {
     if (sub === 'agua' || sub === 'calorias') {
       nutriTab = sub;
       sub = 'nutricao';
+    } else if (sub === 'nutricao' && route !== 'nutricao') {
+      nutriTab = 'resumo';
     }
-    route = RENDER[sub] ? sub : 'inicio';
+    const nextRoute = RENDER[sub] ? sub : 'inicio';
+    if (nextRoute !== 'configuracoes') {
+      previousRouteBeforeSettings = nextRoute;
+      settingsTab = null;
+    }
+    route = nextRoute;
   }
 
   if (currentUserEmail) {
@@ -2350,18 +2548,75 @@ const ACTIONS = {
     toast(adminPreviewRole === 'trainer' ? 'Alternado para visão de Personal' : 'Alternado para visão de Aluno');
   },
   'open-settings': () => {
+    // Se as configurações já estiverem abertas, apertar na engrenagem uma segunda vez fecha e volta para a tela anterior
+    if (currentArea === 'app' && route === 'configuracoes') {
+      const target = previousRouteBeforeSettings && previousRouteBeforeSettings !== 'configuracoes'
+        ? previousRouteBeforeSettings
+        : 'inicio';
+      settingsTab = null;
+      route = target;
+      location.hash = `#/app/${target}`;
+      render(true);
+      return;
+    }
+    if (route && route !== 'configuracoes') {
+      previousRouteBeforeSettings = route;
+    }
     currentArea = 'app';
+    settingsTab = null; // sempre abre exibindo a lista de opções
     route = 'configuracoes';
     location.hash = '#/app/configuracoes';
     render(true);
   },
   'set-settings-tab': id => {
-    settingsTab = id === 'conta' ? 'conta' : 'lembretes';
+    settingsTab = (id === 'lembretes' || id === 'conta') ? id : null;
     render();
   },
   'set-nutri-tab': id => {
-    nutriTab = ['tudo', 'agua', 'calorias'].includes(id) ? id : 'tudo';
+    nutriTab = ['resumo', 'agua', 'calorias'].includes(id) ? id : 'resumo';
     render();
+  },
+  'open-profile-card': () => {
+    const box = $('#profile-card-content');
+    const dlg = $('#profile-card-dialog');
+    if (!box || !dlg) return;
+    const displayName = S.profile.nome || currentUserEmail.split('@')[0];
+    const effRole = getEffectiveRole();
+    const roleLabel = effRole === 'trainer' ? 'Personal Trainer' : (S.profile.role === 'admin' ? 'Administrador (Aluno)' : 'Aluno');
+    box.innerHTML = `
+      ${renderAvatarHtml('xl')}
+      <div class="profile-clipboard-name">${esc(displayName)}</div>
+      <div class="profile-clipboard-email">${esc(currentUserEmail)}</div>
+      <span class="role-chip ${esc(effRole)}">${esc(roleLabel)}</span>`;
+    dlg.showModal();
+  },
+  'close-profile-card': () => {
+    $('#profile-card-dialog')?.close();
+  },
+  'open-student-measures': id => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar medidas.');
+    openStudentMeasuresDialog(id);
+  },
+  'close-student-measures': () => {
+    activeStudentMeasuresId = null;
+    $('#student-measures-dialog')?.close();
+  },
+  'del-student-measure': async (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode remover medidas.');
+    const studentId = btn.dataset.studentId;
+    if (sb && currentUserId) {
+      try { await sb.from('body_measurements').delete().eq('id', id); } catch (e) { /* ignora */ }
+    }
+    const list = (studentMeasuresMap[String(studentId)] || []).filter(x => String(x.id) !== String(id));
+    studentMeasuresMap[String(studentId)] = list;
+    const stProfile = allProfilesList.find(u => String(u.id) === String(studentId));
+    if (stProfile?.email) {
+      const localSt = loadUserState(stProfile.email);
+      localSt.measures = list;
+      localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
+    }
+    openStudentMeasuresDialog(studentId);
+    toast('Medida do aluno removida');
   },
   'remove-meal-time': id => {
     S.notifications.mealTimes = (S.notifications.mealTimes || []).filter(t => String(t) !== String(id));
@@ -2535,6 +2790,7 @@ const ACTIONS = {
     commit('Treino removido');
   },
   'del-measure': async id => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode remover medidas.');
     S.measures = S.measures.filter(x => String(x.id) !== String(id));
     if (sb && currentUserId) {
       try { await sb.from('body_measurements').delete().eq('id', id); } catch (e) { /* ignora */ }
@@ -2881,6 +3137,7 @@ const FORMS = {
   water: f => ACTIONS['add-water'](+f.ml.value),
 
   profile: f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar seu perfil físico.');
     const dia = +f.dia.value, mes = +f.mes.value, ano = +f.ano.value;
     const idade = calcAgeFromDOB(dia, mes, ano);
     if (idade == null) return toast('Data de nascimento inválida');
@@ -2902,6 +3159,7 @@ const FORMS = {
   },
 
   measure: async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode registrar ou editar medidas.');
     const m = { id: uid(), data: f.data.value };
     ['peso', 'cintura', 'quadril', 'peito', 'braco', 'coxa', 'gordura'].forEach(k => { if (f[k].value !== '') m[k] = +f[k].value; });
     if (Object.keys(m).length <= 2) return toast('Preencha pelo menos uma medida');
@@ -2927,6 +3185,93 @@ const FORMS = {
     const latest = [...S.measures].filter(x => x.peso).sort((a, b) => b.data.localeCompare(a.data))[0];
     if (latest) S.profile.peso = latest.peso;
     commit('Medidas salvas em body_measurements');
+  },
+
+  'student-profile': async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar dados físicos do aluno.');
+    const studentId = f.student_id.value;
+    const alturaM = normalizeMeters(f.altura_m.value);
+    if (!alturaM) return toast('Informe a altura em metros (ex.: 1.75)');
+    const peso = +f.peso.value;
+    const objetivo = f.objetivo.value || 'manter';
+    const altura = Math.round(alturaM * 100);
+    const metaAgua = Math.round((peso * 35) / 50) * 50;
+
+    if (sb && studentId) {
+      try {
+        await sb.from('profiles').update({
+          altura_m: alturaM,
+          altura,
+          peso,
+          objetivo,
+          meta_agua: metaAgua,
+          configurado: true,
+        }).eq('id', studentId);
+      } catch (e) { /* ignora */ }
+    }
+
+    const st = allProfilesList.find(u => String(u.id) === String(studentId));
+    if (st) {
+      st.altura_m = alturaM;
+      st.altura = altura;
+      st.peso = peso;
+      st.objetivo = objetivo;
+      st.meta_agua = metaAgua;
+      if (st.email) {
+        const localSt = loadUserState(st.email);
+        Object.assign(localSt.profile, { altura_m: alturaM, altura, peso, objetivo, meta_agua: metaAgua, configurado: true });
+        localStorage.setItem(userStorageKey(st.email), JSON.stringify(localSt));
+      }
+    }
+    render();
+    openStudentMeasuresDialog(studentId);
+    toast('Dados físicos do aluno atualizados');
+  },
+
+  'student-measure': async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode registrar medidas do aluno.');
+    const studentId = f.student_id.value;
+    const m = { id: uid(), user_id: studentId, data: f.data.value };
+    ['peso', 'cintura', 'quadril', 'peito', 'braco', 'coxa', 'gordura'].forEach(k => { if (f[k].value !== '') m[k] = +f[k].value; });
+    if (Object.keys(m).length <= 3) return toast('Preencha pelo menos uma medida');
+
+    if (sb && studentId) {
+      try {
+        const { data } = await sb.from('body_measurements').insert({
+          user_id: studentId,
+          data: m.data,
+          peso: m.peso ?? null,
+          cintura: m.cintura ?? null,
+          quadril: m.quadril ?? null,
+          peito: m.peito ?? null,
+          braco: m.braco ?? null,
+          coxa: m.coxa ?? null,
+          gordura: m.gordura ?? null,
+        }).select().single();
+        if (data?.id) m.id = data.id;
+      } catch (e) { /* salva local */ }
+    }
+
+    const list = (studentMeasuresMap[String(studentId)] ||= []);
+    list.push(m);
+    const st = allProfilesList.find(u => String(u.id) === String(studentId));
+    if (st) {
+      if (m.peso) {
+        st.peso = m.peso;
+        if (sb && studentId) {
+          try { await sb.from('profiles').update({ peso: m.peso }).eq('id', studentId); } catch (e) { /* ignora */ }
+        }
+      }
+      if (st.email) {
+        const localSt = loadUserState(st.email);
+        localSt.measures = list;
+        if (m.peso) localSt.profile.peso = m.peso;
+        localStorage.setItem(userStorageKey(st.email), JSON.stringify(localSt));
+      }
+    }
+    render();
+    openStudentMeasuresDialog(studentId);
+    toast('Medidas do aluno registradas');
   },
 
   workout: async f => {
@@ -3011,6 +3356,10 @@ const FORMS = {
 
 /* ---------- Eventos Globais ---------- */
 document.addEventListener('click', e => {
+  if (e.target.id === 'profile-card-dialog' && e.target.open) {
+    e.target.close();
+    return;
+  }
   const btn = e.target.closest('[data-action]');
   if (!btn) return;
   if (btn.tagName === 'SELECT' || btn.tagName === 'INPUT') return;

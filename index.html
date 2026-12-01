@@ -140,7 +140,7 @@
     <main class="main">
       <header class="topbar">
         <div class="topbar-left">
-          <div class="topbar-profile" id="topbar-profile" data-action="open-settings" title="Abrir Configurações da Conta"></div>
+          <div class="topbar-profile" id="topbar-profile" data-action="open-profile-card" title="Ver perfil do usuário"></div>
           <p class="eyebrow" id="today-label"></p>
           <h1 id="page-title">Metas do dia</h1>
         </div>
@@ -170,6 +170,20 @@
       <section class="screen" id="screen-configuracoes" data-screen="configuracoes"></section>
     </main>
   </div>
+
+  <!-- Prancheta / Cartão do Usuário (Foto + Nome) -->
+  <dialog id="profile-card-dialog" class="dialog profile-clipboard-dialog">
+    <div class="clipboard-clip" aria-hidden="true"></div>
+    <div id="profile-card-content" class="profile-clipboard-body"></div>
+    <div class="dialog-actions" style="justify-content:center;margin-top:14px">
+      <button type="button" class="btn ghost small" data-action="close-profile-card">Fechar</button>
+    </div>
+  </dialog>
+
+  <!-- Diálogo para Personal Trainer gerenciar Medidas do Aluno -->
+  <dialog id="student-measures-dialog" class="dialog" style="width:min(680px,calc(100vw - 20px))">
+    <div id="student-measures-content"></div>
+  </dialog>
 
   <!-- Diálogo para Criar/Editar Ficha de Treino -->
   <dialog id="workout-dialog" class="dialog">
