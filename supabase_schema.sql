@@ -521,17 +521,143 @@ with check (
   or public.is_admin()
 );
 
--- ---------------- BODY_MEASUREMENTS ----------------
+-- ---------------- BODY_MEASUREMENTS (Aluno apenas visualiza; Personal/Admin criam, editam e excluem) ----------------
 drop policy if exists "body_measurements_access_policy" on public.body_measurements;
-create policy "body_measurements_access_policy" on public.body_measurements
-for all to authenticated
+drop policy if exists "body_measurements_select_policy" on public.body_measurements;
+create policy "body_measurements_select_policy" on public.body_measurements
+for select to authenticated
 using (
   user_id = auth.uid()
   or public.is_trainer_of(user_id)
   or public.is_admin()
+);
+
+drop policy if exists "body_measurements_write_policy" on public.body_measurements;
+create policy "body_measurements_write_policy" on public.body_measurements
+for all to authenticated
+using (
+  public.is_admin()
+  or (
+    public.get_my_role() = 'trainer'
+    and (user_id = auth.uid() or public.is_trainer_of(user_id))
+  )
 )
 with check (
-  user_id = auth.uid()
-  or public.is_trainer_of(user_id)
+  public.is_admin()
+  or (
+    public.get_my_role() = 'trainer'
+    and (user_id = auth.uid() or public.is_trainer_of(user_id))
+  )
+);
+
+-- =========================================================================
+-- ATUALIZAÇÃO: Foto de Perfil (avatar_url), Esporte do Aluno e Catálogo de Esportes
+-- =========================================================================
+alter table public.profiles
+  add column if not exists avatar_url text not null default '',
+  add column if not exists esporte text not null default '';
+
+drop policy if exists "profiles_update_policy" on public.profiles;
+create policy "profiles_update_policy" on public.profiles
+for update to authenticated
+using (
+  id = auth.uid()
+  or public.is_trainer_of(id)
+  or public.is_admin()
+)
+with check (
+  id = auth.uid()
+  or public.is_trainer_of(id)
   or public.is_admin()
 );
+
+create table if not exists public.sports_catalog (
+  id uuid primary key default gen_random_uuid(),
+  nome text not null unique,
+  created_at timestamptz not null default now()
+);
+
+alter table public.sports_catalog enable row level security;
+
+drop policy if exists "sports_catalog_select_all" on public.sports_catalog;
+create policy "sports_catalog_select_all" on public.sports_catalog
+for select to authenticated
+using (true);
+
+drop policy if exists "sports_catalog_admin_all" on public.sports_catalog;
+create policy "sports_catalog_admin_all" on public.sports_catalog
+for all to authenticated
+using (public.is_admin())
+with check (public.is_admin());
+
+insert into public.sports_catalog (nome) values
+  ('Atletismo'),
+  ('Badminton'),
+  ('Basquete'),
+  ('Beach Tennis'),
+  ('Beisebol'),
+  ('Boxe'),
+  ('Calistenia'),
+  ('Caminhada'),
+  ('Canoagem'),
+  ('Capoeira'),
+  ('Ciclismo'),
+  ('Corrida de Rua'),
+  ('CrossFit'),
+  ('Dança'),
+  ('Escalada'),
+  ('Esgrima'),
+  ('Fisiculturismo'),
+  ('Futebol'),
+  ('Futebol Americano'),
+  ('Futevôlei'),
+  ('Futsal'),
+  ('Ginástica Artística'),
+  ('Ginástica Rítmica'),
+  ('Golfe'),
+  ('Handebol'),
+  ('Hidroginástica'),
+  ('Hipismo'),
+  ('Hóquei'),
+  ('Jiu-Jitsu'),
+  ('Judô'),
+  ('Karatê'),
+  ('Kickboxing'),
+  ('Kitesurf'),
+  ('Krav Maga'),
+  ('Kung Fu'),
+  ('Levantamento de Peso Olímpico (LPO)'),
+  ('Luta Livre / Wrestling'),
+  ('MMA'),
+  ('Mountain Bike (MTB)'),
+  ('Muay Thai'),
+  ('Musculação'),
+  ('Natação'),
+  ('Padel'),
+  ('Parkour'),
+  ('Patinação'),
+  ('Pilates'),
+  ('Pole Dance'),
+  ('Polo Aquático'),
+  ('Powerlifting'),
+  ('Remo'),
+  ('Rugby'),
+  ('Skate'),
+  ('Spinning / Bike Indoor'),
+  ('Squash'),
+  ('Stand Up Paddle (SUP)'),
+  ('Surfe'),
+  ('Taekwondo'),
+  ('Tênis'),
+  ('Tênis de Mesa'),
+  ('Tiro com Arco'),
+  ('Trail Running'),
+  ('Treinamento Funcional'),
+  ('Triatlo'),
+  ('Vela'),
+  ('Vôlei'),
+  ('Vôlei de Praia'),
+  ('Yoga'),
+  ('Zumba')
+on conflict (nome) do nothing;
+

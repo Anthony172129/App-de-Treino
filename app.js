@@ -13,6 +13,22 @@ const ACCOUNTS_KEY = 'pulso-accounts-v2';
 const SESSION_KEY = 'pulso-session-v2';
 const CATALOG_CACHE_KEY = 'pulso-exercises-catalog-v1';
 const AI_SETTINGS_CACHE_KEY = 'pulso-ai-settings-v1';
+const SPORTS_CACHE_KEY = 'pulso-sports-catalog-v1';
+
+const DEFAULT_SPORTS_NAMES = [
+  'Atletismo', 'Badminton', 'Basquete', 'Beach Tennis', 'Beisebol', 'Boxe',
+  'Calistenia', 'Caminhada', 'Canoagem', 'Capoeira', 'Ciclismo', 'Corrida de Rua',
+  'CrossFit', 'Dança', 'Escalada', 'Esgrima', 'Fisiculturismo', 'Futebol',
+  'Futebol Americano', 'Futevôlei', 'Futsal', 'Ginástica Artística',
+  'Ginástica Rítmica', 'Golfe', 'Handebol', 'Hidroginástica', 'Hipismo', 'Hóquei',
+  'Jiu-Jitsu', 'Judô', 'Karatê', 'Kickboxing', 'Kitesurf', 'Krav Maga', 'Kung Fu',
+  'Levantamento de Peso Olímpico (LPO)', 'Luta Livre / Wrestling', 'MMA',
+  'Mountain Bike (MTB)', 'Muay Thai', 'Musculação', 'Natação', 'Padel', 'Parkour',
+  'Patinação', 'Pilates', 'Pole Dance', 'Polo Aquático', 'Powerlifting', 'Remo',
+  'Rugby', 'Skate', 'Spinning / Bike Indoor', 'Squash', 'Stand Up Paddle (SUP)',
+  'Surfe', 'Taekwondo', 'Tênis', 'Tênis de Mesa', 'Tiro com Arco', 'Trail Running',
+  'Treinamento Funcional', 'Triatlo', 'Vela', 'Vôlei', 'Vôlei de Praia', 'Yoga', 'Zumba',
+];
 
 const DEFAULT_CATALOG = [
   { id: 'cat-1', nome: 'Supino reto com barra', grupo_muscular: 'Peito', equipamento: 'Barra e Banco', nivel: 'intermediario', media_url: '', ativo_ia: true },
@@ -42,6 +58,7 @@ const DEFAULT_STATE = {
     nome: '',
     email: '',
     avatarUrl: '',
+    esporte: '',
     role: 'user', // 'admin' | 'trainer' | 'user'
     trainer_id: null,
     nascimento: { dia: 1, mes: 1, ano: 2000 },
@@ -111,6 +128,7 @@ const TITLES = {
 const ADMIN_TITLES = {
   users: 'Gestão de Usuários & Roles (RBAC)',
   catalog: 'Catálogo de Exercícios Base (IA)',
+  sports: 'Catálogo de Esportes',
   ai: 'Configurações do Motor de IA',
 };
 const POINTS = { treino: 40, agua: 30, alim: 30 };
@@ -140,6 +158,8 @@ const ICON = {
   drop: '<svg viewBox="0 0 24 24"><path d="M12 2s7 7.5 7 13a7 7 0 0 1-14 0c0-5.5 7-13 7-13z"/></svg>',
   fire: '<svg viewBox="0 0 24 24"><path d="M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-4-1-6 1-9z"/></svg>',
   ruler: '<svg viewBox="0 0 24 24"><path d="M3 7h18v10H3zm3 0v4m3-4v2m3-2v4m3-4v2m3-2v4" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  rulerInline: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M3 7h18v10H3zm3 0v4m3-4v2m3-2v4m3-4v2m3-2v4" fill="none" stroke="currentColor" stroke-width="2"/></svg>',
+  trophy: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>',
   star: '<svg viewBox="0 0 24 24"><path d="M12 2l3 7 7 .6-5.3 4.7 1.6 7.2L12 17.8 5.7 21.5l1.6-7.2L2 9.6 9 9z"/></svg>',
   bell: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 22c1.1 0 2-.9 2-2h-4a2 2 0 0 0 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>',
   check: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>',
@@ -187,6 +207,7 @@ let activeExecution = null;
 
 let allProfilesList = [];
 let catalogExercises = [];
+let sportsList = [];
 let aiSettings = structuredClone(DEFAULT_AI_SETTINGS);
 let selectedStudentId = null;
 
@@ -199,6 +220,9 @@ let previousRouteBeforeSettings = 'inicio';
 let nutriTab = 'resumo';       // 'resumo' | 'agua' | 'calorias'
 let studentMeasuresMap = {};
 let activeStudentMeasuresId = null;
+let editingStudentId = null;      // aluno selecionado na visão do Personal (Meus Alunos -> Editar)
+let editingStudentSection = null; // null (lista: Dados/Medidas/Treinos) | 'dados' | 'medidas' | 'treinos'
+let editingSportId = null;        // esporte em edição no /admin/sports
 
 // Retorna o papel efetivo no /app (permite ao Admin simular visão de Aluno ou de Personal Trainer)
 function getEffectiveRole() {
@@ -206,6 +230,24 @@ function getEffectiveRole() {
     return adminPreviewRole === 'trainer' ? 'trainer' : 'user';
   }
   return S.profile.role || 'user';
+}
+
+function sortSports(list) {
+  return [...(list || [])].sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' }));
+}
+function loadLocalSports() {
+  try {
+    const raw = localStorage.getItem(SPORTS_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length) return sortSports(parsed);
+    }
+  } catch (e) { /* ignora */ }
+  return sortSports(DEFAULT_SPORTS_NAMES.map((nome, idx) => ({ id: `sp-${idx + 1}`, nome })));
+}
+function saveLocalSports(list) {
+  sportsList = sortSports(list);
+  localStorage.setItem(SPORTS_CACHE_KEY, JSON.stringify(sportsList));
 }
 
 function loadAccounts() {
@@ -418,7 +460,7 @@ async function syncProfileToSupabase() {
   if (!sb || !currentUserId) return;
   try {
     const p = S.profile;
-    await sb.from('profiles').upsert({
+    const basePayload = {
       id: currentUserId,
       email: currentUserEmail,
       nome: p.nome || '',
@@ -439,9 +481,18 @@ async function syncProfileToSupabase() {
       training_days: S.trainingDays || [1, 2, 3, 4, 5, 6],
       last_workout_at: Number(S.lastWorkoutAt) || 0,
       missed_reasons: S.missedReasons || [],
-      notifications: { ...(S.notifications || {}), avatarUrl: p.avatarUrl || '' },
+      notifications: { ...(S.notifications || {}), avatarUrl: p.avatarUrl || '', esporte: p.esporte || '' },
       configurado: Boolean(p.configurado),
+    };
+    const { error } = await sb.from('profiles').upsert({
+      ...basePayload,
+      avatar_url: p.avatarUrl || '',
+      esporte: p.esporte || '',
     });
+    // Fallback caso o usuário ainda não tenha rodado o ALTER TABLE no Supabase
+    if (error && /column|schema cache/i.test(error.message || '')) {
+      await sb.from('profiles').upsert(basePayload);
+    }
   } catch (err) {
     console.warn('Falha ao atualizar perfil no Supabase:', err.message || err);
   }
@@ -459,6 +510,7 @@ async function fetchUserDataFromSupabase(userId, email) {
       measuresRes,
       catalogRes,
       aiRes,
+      sportsRes,
     ] = await Promise.all([
       sb.from('profiles').select('*').eq('id', userId).maybeSingle(),
       sb.from('workouts').select('*, workout_exercises(*)').eq('user_id', userId).order('ordem', { ascending: true }),
@@ -468,6 +520,7 @@ async function fetchUserDataFromSupabase(userId, email) {
       sb.from('body_measurements').select('*').eq('user_id', userId).order('data', { ascending: false }),
       sb.from('exercises_catalog').select('*').order('grupo_muscular', { ascending: true }),
       sb.from('ai_settings').select('*').eq('id', 1).maybeSingle(),
+      sb.from('sports_catalog').select('*').order('nome', { ascending: true }),
     ]);
 
     if (catalogRes.data && catalogRes.data.length) {
@@ -475,6 +528,9 @@ async function fetchUserDataFromSupabase(userId, email) {
     }
     if (aiRes.data) {
       saveLocalAiSettings(aiRes.data);
+    }
+    if (sportsRes && !sportsRes.error && sportsRes.data && sportsRes.data.length) {
+      saveLocalSports(sportsRes.data);
     }
 
     const st = structuredClone(DEFAULT_STATE);
@@ -486,7 +542,8 @@ async function fetchUserDataFromSupabase(userId, email) {
         email: pf.email || email,
         role: pf.role || 'user',
         trainer_id: pf.trainer_id || null,
-        avatarUrl: pf.notifications?.avatarUrl || '',
+        avatarUrl: pf.avatar_url || pf.notifications?.avatarUrl || '',
+        esporte: pf.esporte || pf.notifications?.esporte || '',
         nascimento: pf.nascimento || { dia: 1, mes: 1, ano: 2000 },
         sexo: pf.sexo || 'm',
         idade: Number(pf.idade) || 25,
@@ -640,6 +697,13 @@ async function fetchAllProfilesForAdminOrTrainer() {
           });
         });
         studentMeasuresMap = mGrouped;
+      }
+      const { data: allS, error: sErr } = await sb
+        .from('sports_catalog')
+        .select('*')
+        .order('nome', { ascending: true });
+      if (!sErr && allS && allS.length) {
+        saveLocalSports(allS);
       }
       if (allProfilesList.length) return allProfilesList;
     } catch (e) { /* fallback local */ }
@@ -1332,20 +1396,295 @@ function renderAdminAi() {
   </div>`;
 }
 
+function renderAdminSports() {
+  const sorted = sortSports(sportsList);
+  const editing = editingSportId ? sorted.find(s => String(s.id) === String(editingSportId)) : null;
+
+  return `
+  <div class="grid-2">
+    <div class="card">
+      <h2>${ICON.trophy} ${editing ? 'Editar Esporte' : 'Adicionar Esporte ao Catálogo'}</h2>
+      <p class="sub">Gerencie a lista de esportes disponível para os Personal Trainers definirem nos Dados dos alunos (tabela <code>public.sports_catalog</code>). A lista é sempre ordenada alfabeticamente.</p>
+      ${editing ? `
+      <form class="form" data-form="admin-edit-sport">
+        <input type="hidden" name="id" value="${esc(editing.id)}" />
+        <label class="field">
+          <span>Nome do esporte *</span>
+          <input name="nome" type="text" value="${esc(editing.nome)}" required placeholder="Ex.: Atletismo" />
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="btn primary">${ICON.check}<span>Salvar alteração</span></button>
+          <button type="button" class="btn ghost" data-action="cancel-edit-sport">Cancelar</button>
+        </div>
+      </form>` : `
+      <form class="form" data-form="admin-add-sport">
+        <label class="field">
+          <span>Nome do esporte *</span>
+          <input name="nome" type="text" required placeholder="Ex.: Remo Indoor, Ciclismo de Estrada..." />
+        </label>
+        <div>
+          <button type="submit" class="btn primary">${ICON.plus}<span>Adicionar esporte</span></button>
+        </div>
+      </form>`}
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Esportes Cadastrados (${sorted.length})</h2>
+          <p class="sub">Listados em ordem alfabética. Você pode editar ou remover qualquer item.</p>
+        </div>
+        <button class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>
+      </div>
+      <ul class="list" style="max-height:460px;overflow-y:auto">
+        ${sorted.length ? sorted.map(sp => `
+          <li class="item" style="grid-template-columns:minmax(0,1fr) auto">
+            <div class="t">${esc(sp.nome)}</div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button type="button" class="btn ghost small" data-action="edit-sport" data-id="${esc(sp.id)}">Editar</button>
+              <button type="button" class="btn danger small" data-action="del-sport" data-id="${esc(sp.id)}">Remover</button>
+            </div>
+          </li>
+        `).join('') : '<p class="empty">Nenhum esporte cadastrado.</p>'}
+      </ul>
+    </div>
+  </div>`;
+}
+
 /* =========================================================================
    ABA EXCLUSIVA DO PERSONAL TRAINER (/app/alunos — role === 'trainer' ou 'admin')
    - Registra novos alunos (já define role = 'user' e trainer_id = ID do personal logado)
-   - Exibe apenas os alunos registrados/vinculados a este personal
-   - Mostra todo o plano de treino de cada aluno com opções de Adicionar, Editar e Remover
+   - Cada aluno tem um único botão "Editar", que abre a lista com 3 opções:
+     [Dados, Medidas, Treinos] no mesmo padrão visual das Configurações
    ========================================================================= */
 function renderAlunos() {
-  // Para o Personal Trainer, exibe APENAS os alunos cujo trainer_id é o próprio personal (Admin pode ver todos os alunos)
   const myStudents = allProfilesList.filter(u =>
     S.profile.role === 'admin'
       ? u.role === 'user'
       : (u.role === 'user' && String(u.trainer_id) === String(currentUserId))
   );
 
+  // Se o Personal clicou em "Editar" em um aluno, exibe o editor estruturado daquele aluno
+  if (editingStudentId) {
+    const st = myStudents.find(u => String(u.id) === String(editingStudentId))
+      || allProfilesList.find(u => String(u.id) === String(editingStudentId));
+    if (!st) {
+      editingStudentId = null;
+      editingStudentSection = null;
+    } else {
+      const stWorkouts = studentWorkoutsMap[String(st.id)] || [];
+      const stMeasures = [...(studentMeasuresMap[String(st.id)] || [])].sort((a, b) => b.data.localeCompare(a.data));
+      const stName = st.nome || st.email || 'Aluno';
+      const stSport = st.esporte || st.notifications?.esporte || '';
+
+      // 1. Lista das 3 opções [Dados, Medidas, Treinos] (igual à lista de Configurações)
+      if (!editingStudentSection) {
+        return `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <button type="button" class="btn ghost small" data-action="close-student-editor">← Voltar para Meus Alunos</button>
+          <div class="note" style="margin:0">Editando: <b style="color:var(--text)">${esc(stName)}</b> (${esc(st.email || '')})</div>
+        </div>
+
+        <div class="settings-list">
+          <button type="button" class="settings-item" data-action="set-student-section" data-id="dados">
+            <div class="settings-item-left">
+              <div class="settings-item-icon">${ICON.user}</div>
+              <div>
+                <div class="settings-item-title">Dados</div>
+                <div class="settings-item-sub">Nome, idade, sexo, altura, peso, objetivo e esporte${stSport ? ` · Esporte: ${esc(stSport)}` : ''}</div>
+              </div>
+            </div>
+            <span class="settings-chevron">›</span>
+          </button>
+
+          <button type="button" class="settings-item" data-action="set-student-section" data-id="medidas">
+            <div class="settings-item-left">
+              <div class="settings-item-icon">${ICON.rulerInline}</div>
+              <div>
+                <div class="settings-item-title">Medidas</div>
+                <div class="settings-item-sub">Registrar e visualizar todas as medidas corporais · ${stMeasures.length} ${stMeasures.length === 1 ? 'registro' : 'registros'}</div>
+              </div>
+            </div>
+            <span class="settings-chevron">›</span>
+          </button>
+
+          <button type="button" class="settings-item" data-action="set-student-section" data-id="treinos">
+            <div class="settings-item-left">
+              <div class="settings-item-icon">${ICON.dumbbellInline}</div>
+              <div>
+                <div class="settings-item-title">Treinos</div>
+                <div class="settings-item-sub">Acrescentar, editar e excluir treinos do aluno · ${stWorkouts.length} ${stWorkouts.length === 1 ? 'ficha' : 'fichas'}</div>
+              </div>
+            </div>
+            <span class="settings-chevron">›</span>
+          </button>
+        </div>`;
+      }
+
+      const sectionLabels = { dados: 'Dados', medidas: 'Medidas', treinos: 'Treinos' };
+      const backToOptions = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <button type="button" class="btn ghost small" data-action="set-student-section" data-id="menu">← Voltar para opções de ${esc(stName.split(' ')[0])}</button>
+        <span class="note" style="margin:0">${esc(stName)} · <b style="color:var(--text)">${sectionLabels[editingStudentSection]}</b></span>
+      </div>`;
+
+      // 2. Seção DADOS (Nome, Idade/Nascimento, Sexo, Altura, Peso, Atividade, Objetivo, Esporte)
+      if (editingStudentSection === 'dados') {
+        const dob = st.nascimento || { dia: 1, mes: 1, ano: 2000 };
+        const idade = Number(st.idade) || calcAgeFromDOB(dob.dia, dob.mes, dob.ano) || 25;
+        const alturaM = (Number(st.altura_m) || +(Number(st.altura || 175) / 100).toFixed(2)).toFixed(2);
+        const sortedSports = sortSports(sportsList);
+        // Garante que o esporte atual do aluno apareça selecionado mesmo que tenha sido personalizado
+        const sportOptions = [...sortedSports];
+        if (stSport && !sportOptions.some(x => x.nome.toLowerCase() === stSport.toLowerCase())) {
+          sportOptions.push({ id: 'custom-current', nome: stSport });
+          sportOptions.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }));
+        }
+
+        return `
+        ${backToOptions}
+        <div class="card">
+          <h2>${ICON.user} Dados do Aluno — ${esc(stName)}</h2>
+          <p class="sub">Atualize os dados pessoais, físicos e o esporte praticado por <b>${esc(stName)}</b> (${esc(st.email || '')}).</p>
+          <form class="form" data-form="student-profile">
+            <input type="hidden" name="student_id" value="${esc(st.id)}" />
+            <label class="field">
+              <span>Nome completo</span>
+              <input name="nome" type="text" value="${esc(st.nome || '')}" required />
+            </label>
+            <div class="field">
+              <span>Data de nascimento (Dia / Mês / Ano) — ${idade} anos</span>
+              <div class="dob-row">
+                <input name="dia" type="number" min="1" max="31" value="${dob.dia || 1}" required aria-label="Dia" />
+                <select name="mes" required aria-label="Mês">
+                  ${['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez']
+                    .map((m, idx) => `<option value="${idx + 1}" ${+(dob.mes || 1) === idx + 1 ? 'selected' : ''}>${pad(idx + 1)} · ${m}</option>`).join('')}
+                </select>
+                <input name="ano" type="number" min="1920" max="2020" value="${dob.ano || 2000}" required aria-label="Ano" />
+              </div>
+            </div>
+            <div class="row">
+              <label class="field">
+                <span>Sexo</span>
+                <select name="sexo">
+                  <option value="m" ${(st.sexo || 'm') === 'm' ? 'selected' : ''}>Masculino</option>
+                  <option value="f" ${st.sexo === 'f' ? 'selected' : ''}>Feminino</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Altura (m)</span>
+                <input name="altura_m" type="number" step="0.01" min="1.00" max="2.50" value="${alturaM}" required />
+              </label>
+              <label class="field">
+                <span>Peso (kg)</span>
+                <input name="peso" type="number" step="0.1" min="25" max="300" value="${Number(st.peso) || 75}" required />
+              </label>
+            </div>
+            <div class="row-2">
+              <label class="field">
+                <span>Nível de atividade</span>
+                <select name="atividade">
+                  ${[[1.2, 'Sedentário (pouco ou nenhum exercício)'], [1.375, 'Leve (1–3 treinos/sem)'], [1.55, 'Moderado (3–5 treinos/sem)'], [1.725, 'Intenso (6–7 treinos/sem)'], [1.9, 'Atleta (treino 2× ao dia)']]
+                    .map(([val, t]) => `<option value="${val}" ${Number(st.atividade || 1.55) === val ? 'selected' : ''}>${t}</option>`).join('')}
+                </select>
+              </label>
+              <label class="field">
+                <span>Objetivo</span>
+                <select name="objetivo">
+                  <option value="perder" ${st.objetivo === 'perder' ? 'selected' : ''}>Perder peso</option>
+                  <option value="manter" ${(st.objetivo || 'manter') === 'manter' ? 'selected' : ''}>Manter o peso</option>
+                  <option value="ganhar" ${st.objetivo === 'ganhar' ? 'selected' : ''}>Ganhar massa</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">
+              <span>${ICON.trophy} Esporte praticado pelo aluno (ordem alfabética)</span>
+              <select name="esporte">
+                <option value="">— Selecione o esporte (opcional) —</option>
+                ${sportOptions.map(sp => `<option value="${esc(sp.nome)}" ${stSport === sp.nome ? 'selected' : ''}>${esc(sp.nome)}</option>`).join('')}
+              </select>
+            </label>
+            <div>
+              <button type="submit" class="btn primary">${ICON.check}<span>Salvar dados do aluno</span></button>
+            </div>
+          </form>
+        </div>`;
+      }
+
+      // 3. Seção MEDIDAS (Todas as medidas do aluno: registrar + histórico com diferenças + remover)
+      if (editingStudentSection === 'medidas') {
+        const fields = [['peso', 'Peso', 'kg'], ['cintura', 'Cintura', 'cm'], ['quadril', 'Quadril', 'cm'], ['peito', 'Peito', 'cm'], ['braco', 'Braço', 'cm'], ['coxa', 'Coxa', 'cm'], ['gordura', '% Gordura', '%']];
+        const cell = (m, i, f) => {
+          if (m[f] == null || m[f] === '') return '<td>—</td>';
+          const prev = stMeasures.slice(i + 1).find(x => x[f] != null && x[f] !== '');
+          let diff = '';
+          if (prev) {
+            const dlt = +(m[f] - prev[f]).toFixed(1);
+            if (dlt) diff = `<span class="${dlt < 0 ? 'diff-down' : 'diff-up'}">${dlt > 0 ? '+' : ''}${dlt}</span>`;
+          }
+          return `<td>${m[f]}${diff}</td>`;
+        };
+
+        return `
+        ${backToOptions}
+        <div class="card">
+          <h2>${ICON.rulerInline} Registrar Nova Medida — ${esc(stName)}</h2>
+          <p class="sub">As medidas registradas aqui ficam imediatamente visíveis para o aluno na aba <b>Medidas</b> (somente leitura).</p>
+          <form class="form" data-form="student-measure">
+            <input type="hidden" name="student_id" value="${esc(st.id)}" />
+            <label class="field"><span>Data da avaliação</span><input name="data" type="date" value="${dkey()}" max="${dkey()}" required /></label>
+            <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" type="number" step="0.1" min="0" max="400" ${f === 'peso' ? `value="${Number(st.peso) || 75}"` : ''} /></label>`).join('')}</div>
+            <div><button type="submit" class="btn body">${ICON.plus}<span>Salvar medidas do aluno</span></button></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Histórico de Medidas (${stMeasures.length})</h2>
+          <p class="sub">Diferenças calculadas em relação à avaliação anterior.</p>
+          ${stMeasures.length ? `<div class="table-wrap"><table>
+            <thead><tr><th>Data</th>${fields.map(f => `<th>${f[1]}</th>`).join('')}<th></th></tr></thead>
+            <tbody>${stMeasures.map((m, i) => `<tr><td>${parseKey(m.data).toLocaleDateString('pt-BR')}</td>${fields.map(f => cell(m, i, f[0])).join('')}<td><button type="button" class="icon-btn" data-action="del-student-measure" data-id="${esc(m.id)}" data-student-id="${esc(st.id)}" aria-label="Remover">${ICON.trash}</button></td></tr>`).join('')}</tbody>
+          </table></div>` : '<p class="empty">Nenhuma medida registrada para este aluno ainda.</p>'}
+        </div>`;
+      }
+
+      // 4. Seção TREINOS (Ver, Acrescentar, Editar e Excluir treinos do aluno)
+      return `
+      ${backToOptions}
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2>${ICON.dumbbellInline} Treinos de ${esc(stName)} (${stWorkouts.length})</h2>
+            <p class="sub">Acrescente novas fichas, edite exercícios/séries ou exclua treinos deste aluno.</p>
+          </div>
+          <button type="button" class="btn primary small" data-action="prescribe-workout" data-id="${esc(st.id)}" data-name="${esc(stName)}">${ICON.plus}<span>Acrescentar Treino</span></button>
+        </div>
+
+        ${stWorkouts.length ? `
+          <div style="display:grid;gap:10px;margin-top:8px">
+            ${stWorkouts.map(w => `
+              <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2)">
+                <div>
+                  <div class="t"><b>${esc(w.nome)}</b> ${w.foco ? `— <span style="color:var(--muted)">${esc(w.foco)}</span>` : ''}</div>
+                  <div class="m" style="margin-top:4px;color:var(--text)">
+                    ${(w.exercicios || []).length
+                      ? w.exercicios.map(ex => `${esc(ex.nome)} (${ex.series}x${esc(ex.reps)})`).join(' · ')
+                      : 'Nenhum exercício cadastrado nesta ficha.'}
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button type="button" class="btn ghost small" data-action="edit-student-workout" data-id="${esc(w.id)}" data-student-id="${esc(st.id)}" data-student-name="${esc(stName)}">Editar</button>
+                  <button type="button" class="btn danger small" data-action="del-student-workout" data-id="${esc(w.id)}" data-student-id="${esc(st.id)}">Excluir</button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        ` : '<p class="empty" style="padding:12px 0">Este aluno ainda não possui fichas de treino. Clique em "Acrescentar Treino".</p>'}
+      </div>`;
+    }
+  }
+
+  // Visão principal de Meus Alunos: apenas 1 botão "Editar" por aluno
   return `
   <div class="card">
     <h2>${ICON.plus} Registrar Novo Aluno</h2>
@@ -1375,109 +1714,28 @@ function renderAlunos() {
     <div class="card-head">
       <div>
         <h2>${ICON.users} Meus Alunos (${myStudents.length})</h2>
-        <p class="sub">Gerencie todo o plano de treino dos alunos registrados por você: adicione novas fichas, edite exercícios/séries ou remova treinos.</p>
+        <p class="sub">Clique em <b>Editar</b> para gerenciar Dados, Medidas e Treinos de cada aluno.</p>
       </div>
       <button class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>
     </div>
 
     ${myStudents.length ? `
-      <div style="display:grid;gap:16px;margin-top:8px">
+      <div style="display:grid;gap:12px;margin-top:8px">
         ${myStudents.map(st => {
           const stWorkouts = studentWorkoutsMap[String(st.id)] || [];
+          const stSport = st.esporte || st.notifications?.esporte || '';
           return `
-          <div class="plan" style="padding:18px;border:1px solid var(--line)">
-            <div class="card-head" style="margin-bottom:12px">
-              <div>
-                <div class="plan-name" style="font-size:1.1rem">${esc(st.nome || 'Aluno')} <span class="role-chip user">Aluno</span></div>
-                <div class="plan-focus">${esc(st.email || '')} · ${st.peso || 75} kg · ${st.altura_m || 1.75} m · Meta água: ${fmt(st.meta_agua || 2650)} ml · <b class="c-lime">${fmt(st.pontuacao || 0)} pts</b></div>
-              </div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn body small" data-action="open-student-measures" data-id="${esc(st.id)}">Medidas do Aluno</button>
-                <button class="btn primary small" data-action="prescribe-workout" data-id="${esc(st.id)}" data-name="${esc(st.nome || st.email)}">${ICON.plus}<span>Adicionar Plano de Treino</span></button>
-              </div>
+          <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2);padding:14px 16px">
+            <div>
+              <div class="plan-name" style="font-size:1.05rem">${esc(st.nome || 'Aluno')} <span class="role-chip user">Aluno</span>${stSport ? ` <span class="role-chip">${esc(stSport)}</span>` : ''}</div>
+              <div class="plan-focus">${esc(st.email || '')} · ${st.peso || 75} kg · ${st.altura_m || 1.75} m · ${stWorkouts.length} ${stWorkouts.length === 1 ? 'treino' : 'treinos'} · <b class="c-lime">${fmt(st.pontuacao || 0)} pts</b></div>
             </div>
-
-            <div class="group-title" style="margin-top:6px">
-              <span>Plano de Treino do Aluno (${stWorkouts.length} ${stWorkouts.length === 1 ? 'ficha' : 'fichas'})</span>
-            </div>
-
-            ${stWorkouts.length ? `
-              <div style="display:grid;gap:10px">
-                ${stWorkouts.map(w => `
-                  <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2)">
-                    <div>
-                      <div class="t"><b>${esc(w.nome)}</b> ${w.foco ? `— <span style="color:var(--muted)">${esc(w.foco)}</span>` : ''}</div>
-                      <div class="m" style="margin-top:4px;color:var(--text)">
-                        ${(w.exercicios || []).length
-                          ? w.exercicios.map(ex => `${esc(ex.nome)} (${ex.series}x${esc(ex.reps)})`).join(' · ')
-                          : 'Nenhum exercício cadastrado nesta ficha.'}
-                      </div>
-                    </div>
-                    <div style="display:flex;gap:6px;flex-wrap:wrap">
-                      <button type="button" class="btn ghost small" data-action="edit-student-workout" data-id="${esc(w.id)}" data-student-id="${esc(st.id)}" data-student-name="${esc(st.nome || st.email)}">Editar</button>
-                      <button type="button" class="btn danger small" data-action="del-student-workout" data-id="${esc(w.id)}" data-student-id="${esc(st.id)}">Remover</button>
-                    </div>
-                  </div>
-                `).join('')}
-              </div>
-            ` : '<p class="empty" style="padding:10px 0">Este aluno ainda não possui fichas de treino. Clique em "Adicionar Plano de Treino".</p>'}
+            <button type="button" class="btn primary small" data-action="open-student-editor" data-id="${esc(st.id)}">Editar</button>
           </div>`;
         }).join('')}
       </div>
     ` : '<p class="empty">Você ainda não cadastrou nenhum aluno. Utilize o formulário acima para registrar seu primeiro aluno.</p>'}
   </div>`;
-}
-
-function openStudentMeasuresDialog(studentId) {
-  const st = allProfilesList.find(u => String(u.id) === String(studentId));
-  if (!st) return toast('Aluno não encontrado.');
-  activeStudentMeasuresId = String(st.id);
-  const ms = [...(studentMeasuresMap[String(st.id)] || [])].sort((a, b) => b.data.localeCompare(a.data));
-  const fields = [['peso', 'Peso', 'kg'], ['cintura', 'Cintura', 'cm'], ['quadril', 'Quadril', 'cm'], ['peito', 'Peito', 'cm'], ['braco', 'Braço', 'cm'], ['coxa', 'Coxa', 'cm'], ['gordura', '% Gordura', '%']];
-  const alturaM = (Number(st.altura_m) || +(Number(st.altura || 175) / 100).toFixed(2)).toFixed(2);
-
-  const box = $('#student-measures-content');
-  if (!box) return;
-  box.innerHTML = `
-    <div class="card-head" style="margin-bottom:8px">
-      <div>
-        <h2 style="margin:0">Medidas de ${esc(st.nome || st.email)}</h2>
-        <p class="sub" style="margin:4px 0 0">Apenas o Personal Trainer pode editar o perfil físico e registrar medidas do aluno.</p>
-      </div>
-      <button type="button" class="btn ghost small" data-action="close-student-measures">Fechar</button>
-    </div>
-
-    <form class="form" data-form="student-profile" style="margin-bottom:14px;padding-bottom:14px;box-shadow:0 1px 0 var(--line)">
-      <input type="hidden" name="student_id" value="${esc(st.id)}" />
-      <div class="row">
-        <label class="field"><span>Altura (m)</span><input name="altura_m" type="number" step="0.01" min="1.00" max="2.50" value="${alturaM}" required /></label>
-        <label class="field"><span>Peso atual (kg)</span><input name="peso" type="number" step="0.1" min="25" max="300" value="${Number(st.peso) || 75}" required /></label>
-        <label class="field"><span>Objetivo</span>
-          <select name="objetivo">
-            <option value="perder" ${st.objetivo === 'perder' ? 'selected' : ''}>Perder peso</option>
-            <option value="manter" ${(st.objetivo || 'manter') === 'manter' ? 'selected' : ''}>Manter o peso</option>
-            <option value="ganhar" ${st.objetivo === 'ganhar' ? 'selected' : ''}>Ganhar massa</option>
-          </select>
-        </label>
-      </div>
-      <div><button type="submit" class="btn ghost small">${ICON.check}<span>Atualizar dados físicos do aluno</span></button></div>
-    </form>
-
-    <form class="form" data-form="student-measure" style="margin-bottom:16px">
-      <input type="hidden" name="student_id" value="${esc(st.id)}" />
-      <label class="field"><span>Data da avaliação</span><input name="data" type="date" value="${dkey()}" max="${dkey()}" required /></label>
-      <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" type="number" step="0.1" min="0" max="400" ${f === 'peso' ? `value="${Number(st.peso) || 75}"` : ''} /></label>`).join('')}</div>
-      <div><button type="submit" class="btn body small">${ICON.plus}<span>Registrar medidas para ${esc((st.nome || 'Aluno').split(' ')[0])}</span></button></div>
-    </form>
-
-    <div class="group-title"><span>Histórico de medidas (${ms.length})</span></div>
-    ${ms.length ? `<div class="table-wrap" style="max-height:220px;overflow-y:auto"><table>
-      <thead><tr><th>Data</th>${fields.map(f => `<th>${f[1]}</th>`).join('')}<th></th></tr></thead>
-      <tbody>${ms.map(m => `<tr><td>${parseKey(m.data).toLocaleDateString('pt-BR')}</td>${fields.map(f => `<td>${m[f[0]] != null && m[f[0]] !== '' ? m[f[0]] : '—'}</td>`).join('')}<td><button type="button" class="icon-btn" data-action="del-student-measure" data-id="${esc(m.id)}" data-student-id="${esc(st.id)}" aria-label="Remover">${ICON.trash}</button></td></tr>`).join('')}</tbody>
-    </table></div>` : '<p class="empty" style="padding:10px 0">Nenhuma medida registrada para este aluno ainda.</p>'}`;
-
-  const dlg = $('#student-measures-dialog');
-  if (dlg && !dlg.open) dlg.showModal();
 }
 
 /* ---------- Tela: Metas (início — com Calendário de Treinos integrado) ---------- */
@@ -2140,7 +2398,7 @@ function renderMedidas() {
   const profileCard = canEditMeasures ? `
     <div class="card">
       <h2>Meu perfil (${esc(p.nome || currentUserEmail)}) <span class="role-chip ${esc(getEffectiveRole())}">${esc(getEffectiveRole())}</span></h2>
-      <p class="sub">Idade calculada automaticamente: <b>${p.idade} anos</b> · Para editar medidas de um aluno, abra <b>Meus Alunos → Medidas do Aluno</b>.</p>
+      <p class="sub">Idade calculada automaticamente: <b>${p.idade} anos</b> · Para editar dados e medidas de um aluno, abra <b>Meus Alunos → Editar</b>.</p>
       <form class="form" data-form="profile" id="profile-form">
         <label class="field"><span>Nome completo</span><input name="nome" id="pf-nome" type="text" value="${esc(p.nome || '')}" required /></label>
         <div class="field">
@@ -2173,7 +2431,7 @@ function renderMedidas() {
     </div>` : `
     <div class="card">
       <h2>Avaliação Física (${esc(p.nome || currentUserEmail)})</h2>
-      <p class="sub">Visualização somente leitura. Suas medidas corporais e dados físicos são registrados e atualizados pelo seu Personal Trainer.</p>
+      <p class="sub">Visualização somente leitura. Suas medidas corporais, esporte e dados físicos são registrados e atualizados pelo seu Personal Trainer.</p>
       <div class="grid-3" style="grid-template-columns:1fr 1fr">
         ${stat('Peso atual', String(p.peso).replace('.', ','), 'kg')}
         ${stat('Altura', alturaM.replace('.', ','), 'm')}
@@ -2181,6 +2439,7 @@ function renderMedidas() {
         ${stat('Sexo', p.sexo === 'f' ? 'Feminino' : 'Masculino', '')}
         ${stat('Objetivo', objetivoLabel, '')}
         ${stat('Atividade', atividadeLabel, '')}
+        ${stat('Esporte', p.esporte || 'Não definido', '')}
       </div>
     </div>`;
 
@@ -2274,6 +2533,9 @@ async function logoutUser() {
   currentUserEmail = null;
   currentUserId = null;
   activeExecution = null;
+  editingStudentId = null;
+  editingStudentSection = null;
+  editingSportId = null;
   localStorage.removeItem(SESSION_KEY);
   $('#app-shell').style.display = 'none';
   $('#admin-shell').style.display = 'none';
@@ -2295,6 +2557,7 @@ const RENDER = {
 const ADMIN_RENDER = {
   users: renderAdminUsers,
   catalog: renderAdminCatalog,
+  sports: renderAdminSports,
   ai: renderAdminAi,
 };
 
@@ -2593,13 +2856,44 @@ const ACTIONS = {
   'close-profile-card': () => {
     $('#profile-card-dialog')?.close();
   },
-  'open-student-measures': id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar medidas.');
-    openStudentMeasuresDialog(id);
+  'open-student-editor': id => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar alunos.');
+    editingStudentId = String(id);
+    editingStudentSection = null; // sempre abre na lista de 3 opções [Dados, Medidas, Treinos]
+    render();
+    window.scrollTo({ top: 0 });
   },
-  'close-student-measures': () => {
-    activeStudentMeasuresId = null;
-    $('#student-measures-dialog')?.close();
+  'close-student-editor': () => {
+    editingStudentId = null;
+    editingStudentSection = null;
+    render();
+  },
+  'set-student-section': id => {
+    editingStudentSection = ['dados', 'medidas', 'treinos'].includes(id) ? id : null;
+    render();
+    window.scrollTo({ top: 0 });
+  },
+  'edit-sport': id => {
+    if (S.profile.role !== 'admin') return toast('Apenas administradores podem editar esportes.');
+    editingSportId = String(id);
+    render();
+    window.scrollTo({ top: 0 });
+  },
+  'cancel-edit-sport': () => {
+    editingSportId = null;
+    render();
+  },
+  'del-sport': async id => {
+    if (S.profile.role !== 'admin') return toast('Apenas administradores podem remover esportes.');
+    const sp = sportsList.find(x => String(x.id) === String(id));
+    if (!sp || !confirm(`Remover o esporte "${sp.nome}" do catálogo?`)) return;
+    if (sb) {
+      try { await sb.from('sports_catalog').delete().eq('id', id); } catch (e) { /* ignora */ }
+    }
+    saveLocalSports(sportsList.filter(x => String(x.id) !== String(id)));
+    if (String(editingSportId) === String(id)) editingSportId = null;
+    render();
+    toast(`Esporte "${sp.nome}" removido`);
   },
   'del-student-measure': async (id, btn) => {
     if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode remover medidas.');
@@ -2615,7 +2909,7 @@ const ACTIONS = {
       localSt.measures = list;
       localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
     }
-    openStudentMeasuresDialog(studentId);
+    render();
     toast('Medida do aluno removida');
   },
   'remove-meal-time': id => {
@@ -3187,45 +3481,123 @@ const FORMS = {
     commit('Medidas salvas em body_measurements');
   },
 
+  'admin-add-sport': async f => {
+    if (S.profile.role !== 'admin') return toast('Apenas administradores podem adicionar esportes.');
+    const nome = (f.nome.value || '').trim();
+    if (!nome) return toast('Informe o nome do esporte.');
+    if (sportsList.some(x => x.nome.toLowerCase() === nome.toLowerCase())) {
+      return toast(`O esporte "${nome}" já existe na lista.`);
+    }
+    let item = { id: uid(), nome };
+    if (sb) {
+      try {
+        const { data, error } = await sb.from('sports_catalog').insert({ nome }).select().single();
+        if (!error && data) item = data;
+      } catch (e) { /* salva local */ }
+    }
+    saveLocalSports([...sportsList, item]);
+    f.reset();
+    render();
+    toast(`Esporte "${nome}" adicionado ao catálogo`);
+  },
+
+  'admin-edit-sport': async f => {
+    if (S.profile.role !== 'admin') return toast('Apenas administradores podem editar esportes.');
+    const id = f.id.value;
+    const nome = (f.nome.value || '').trim();
+    if (!nome) return toast('Informe o nome do esporte.');
+    if (sportsList.some(x => String(x.id) !== String(id) && x.nome.toLowerCase() === nome.toLowerCase())) {
+      return toast(`Já existe um esporte chamado "${nome}".`);
+    }
+    if (sb) {
+      try { await sb.from('sports_catalog').update({ nome }).eq('id', id); } catch (e) { /* ignora */ }
+    }
+    saveLocalSports(sportsList.map(x => (String(x.id) === String(id) ? { ...x, nome } : x)));
+    editingSportId = null;
+    render();
+    toast(`Esporte atualizado para "${nome}"`);
+  },
+
   'student-profile': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar dados físicos do aluno.');
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar dados do aluno.');
     const studentId = f.student_id.value;
+    const nome = (f.nome?.value || '').trim();
+    const dia = +(f.dia?.value || 1), mes = +(f.mes?.value || 1), ano = +(f.ano?.value || 2000);
+    const idade = calcAgeFromDOB(dia, mes, ano);
+    if (idade == null) return toast('Data de nascimento inválida');
     const alturaM = normalizeMeters(f.altura_m.value);
     if (!alturaM) return toast('Informe a altura em metros (ex.: 1.75)');
+    const sexo = f.sexo?.value || 'm';
     const peso = +f.peso.value;
-    const objetivo = f.objetivo.value || 'manter';
+    const atividade = +(f.atividade?.value || 1.55);
+    const objetivo = f.objetivo?.value || 'manter';
+    const esporte = (f.esporte?.value || '').trim();
     const altura = Math.round(alturaM * 100);
     const metaAgua = Math.round((peso * 35) / 50) * 50;
+    const nascimento = { dia, mes, ano };
+
+    const st = allProfilesList.find(u => String(u.id) === String(studentId));
+    const mergedNotif = { ...(st?.notifications || {}), esporte };
 
     if (sb && studentId) {
+      const baseUpdate = {
+        nome: nome || st?.nome || '',
+        nascimento,
+        idade,
+        sexo,
+        altura_m: alturaM,
+        altura,
+        peso,
+        atividade,
+        objetivo,
+        meta_agua: metaAgua,
+        notifications: mergedNotif,
+        configurado: true,
+      };
       try {
-        await sb.from('profiles').update({
-          altura_m: alturaM,
-          altura,
-          peso,
-          objetivo,
-          meta_agua: metaAgua,
-          configurado: true,
-        }).eq('id', studentId);
+        const { error } = await sb.from('profiles').update({ ...baseUpdate, esporte }).eq('id', studentId);
+        if (error && /column|schema cache/i.test(error.message || '')) {
+          await sb.from('profiles').update(baseUpdate).eq('id', studentId);
+        }
       } catch (e) { /* ignora */ }
     }
 
-    const st = allProfilesList.find(u => String(u.id) === String(studentId));
     if (st) {
-      st.altura_m = alturaM;
-      st.altura = altura;
-      st.peso = peso;
-      st.objetivo = objetivo;
-      st.meta_agua = metaAgua;
+      Object.assign(st, {
+        nome: nome || st.nome || '',
+        nascimento,
+        idade,
+        sexo,
+        altura_m: alturaM,
+        altura,
+        peso,
+        atividade,
+        objetivo,
+        esporte,
+        meta_agua: metaAgua,
+        notifications: mergedNotif,
+      });
       if (st.email) {
         const localSt = loadUserState(st.email);
-        Object.assign(localSt.profile, { altura_m: alturaM, altura, peso, objetivo, meta_agua: metaAgua, configurado: true });
+        Object.assign(localSt.profile, {
+          nome: st.nome,
+          nascimento,
+          idade,
+          sexo,
+          altura_m: alturaM,
+          altura,
+          peso,
+          atividade,
+          objetivo,
+          esporte,
+          meta_agua: metaAgua,
+          configurado: true,
+        });
         localStorage.setItem(userStorageKey(st.email), JSON.stringify(localSt));
       }
     }
     render();
-    openStudentMeasuresDialog(studentId);
-    toast('Dados físicos do aluno atualizados');
+    toast('Dados do aluno salvos com sucesso');
   },
 
   'student-measure': async f => {
@@ -3270,7 +3642,6 @@ const FORMS = {
       }
     }
     render();
-    openStudentMeasuresDialog(studentId);
     toast('Medidas do aluno registradas');
   },
 
@@ -3504,6 +3875,7 @@ setInterval(() => {
 (async function bootstrap() {
   await registerServiceWorker();
   catalogExercises = loadLocalCatalog();
+  sportsList = loadLocalSports();
   aiSettings = loadLocalAiSettings();
   await initSupabase();
 
