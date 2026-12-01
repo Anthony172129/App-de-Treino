@@ -47,58 +47,50 @@
 
   <!-- PAINEL ADMINISTRATIVO (/admin — Exclusivo para role === 'admin') -->
   <div class="app admin-shell" id="admin-shell" style="display:none">
-    <nav class="nav admin-nav" aria-label="Navegação do Painel Administrativo">
+    <nav class="nav admin-nav" aria-label="Alternar para o aplicativo">
       <div class="brand"><span class="brand-mark"></span>Pulso <span class="role-chip admin">ADMIN</span></div>
-      <a href="#/admin/users" class="nav-link admin-nav-link" data-admin-route="users">
-        <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
-        <span>Usuários & Roles</span>
-      </a>
-      <a href="#/admin/catalog" class="nav-link admin-nav-link" data-admin-route="catalog">
-        <svg viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg>
-        <span>Catálogo Exercícios</span>
-      </a>
-      <a href="#/admin/sports" class="nav-link admin-nav-link" data-admin-route="sports">
-        <svg viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>
-        <span>Esportes</span>
-      </a>
-      <a href="#/admin/ai" class="nav-link admin-nav-link" data-admin-route="ai">
-        <svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
-        <span>Configurações da IA</span>
-      </a>
-
-      <div style="margin-top:12px;padding-top:12px;box-shadow:0 -1px 0 var(--line);display:grid;gap:8px">
-        <p class="eyebrow" style="margin:0 4px">Visualizar /app como:</p>
-        <button type="button" class="btn primary small" style="width:100%" data-action="switch-to-app-view" data-id="user">
-          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
-          <span>Ir para /app (Aluno)</span>
+      <div class="admin-switch-bar">
+        <button type="button" class="nav-link admin-switch-btn primary" data-action="switch-to-app-view" data-id="user">
+          <svg viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
+          <span>Ir para App / Aluno</span>
         </button>
-        <button type="button" class="btn ghost small" style="width:100%" data-action="switch-to-app-view" data-id="trainer">
-          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
-          <span>Ir para /app (Personal)</span>
+        <button type="button" class="nav-link admin-switch-btn" data-action="switch-to-app-view" data-id="trainer">
+          <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+          <span>Ir para App / Personal</span>
         </button>
       </div>
-
       <div class="nav-user" id="admin-nav-user"></div>
     </nav>
 
     <main class="main">
       <header class="topbar">
-        <div>
+        <div class="topbar-left">
           <p class="eyebrow">PAINEL ADMINISTRATIVO</p>
           <h1 id="admin-page-title">Gestão de Usuários e Funções</h1>
         </div>
         <div class="topbar-right">
-          <button type="button" class="btn primary small" data-action="switch-to-app-view" data-id="user">
-            <svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
-            <span>Ver como Aluno</span>
-          </button>
-          <button type="button" class="btn ghost small" data-action="switch-to-app-view" data-id="trainer">
-            <svg class="ic-mono" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
-            <span>Ver como Personal</span>
-          </button>
           <div class="user-pill" id="admin-topbar-user"></div>
         </div>
       </header>
+
+      <div class="admin-top-tabs" role="tablist" aria-label="Abas do Painel Administrativo">
+        <a href="#/admin/users" class="top-tab admin-nav-link" data-admin-route="users">
+          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
+          <span>Usuários</span>
+        </a>
+        <a href="#/admin/catalog" class="top-tab admin-nav-link" data-admin-route="catalog">
+          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg>
+          <span>Exercícios</span>
+        </a>
+        <a href="#/admin/sports" class="top-tab admin-nav-link" data-admin-route="sports">
+          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>
+          <span>Esportes</span>
+        </a>
+        <a href="#/admin/ai" class="top-tab admin-nav-link" data-admin-route="ai">
+          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
+          <span>IA</span>
+        </a>
+      </div>
 
       <section class="screen active" id="admin-screen-content"></section>
     </main>
