@@ -661,3 +661,117 @@ insert into public.sports_catalog (nome) values
   ('Zumba')
 on conflict (nome) do nothing;
 
+-- =========================================================================
+-- ATUALIZAÇÃO: Treinos Esportivos (tabela única separada por esporte) & Turmas
+-- =========================================================================
+
+-- 1. Flag no perfil do aluno indicando se a planilha de Treinos Esportivos está habilitada
+alter table public.profiles
+  add column if not exists sport_plan_enabled boolean not null default false;
+
+-- 2. Tabela única para todos os Treinos Esportivos (separados pela coluna `esporte`)
+--    - user_id NULL  => modelo de treino esportivo no catálogo geral
+--    - user_id UUID  => treino esportivo atribuído a um aluno específico
+create table if not exists public.sport_workouts (
+  id uuid primary key default gen_random_uuid(),
+  esporte text not null,
+  user_id uuid references public.profiles(id) on delete cascade,
+  trainer_id uuid references public.profiles(id) on delete set null,
+  nome text not null,
+  foco text not null default '',
+  descricao text not null default '',
+  itens jsonb not null default '[]'::jsonb,
+  ordem int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_sport_workouts_esporte on public.sport_workouts (esporte);
+create index if not exists idx_sport_workouts_user on public.sport_workouts (user_id);
+
+alter table public.sport_workouts enable row level security;
+
+drop policy if exists "sport_workouts_select_policy" on public.sport_workouts;
+create policy "sport_workouts_select_policy" on public.sport_workouts
+for select to authenticated
+using (
+  user_id is null
+  or user_id = auth.uid()
+  or trainer_id = auth.uid()
+  or public.is_trainer_of(user_id)
+  or public.is_admin()
+);
+
+drop policy if exists "sport_workouts_write_policy" on public.sport_workouts;
+create policy "sport_workouts_write_policy" on public.sport_workouts
+for all to authenticated
+using (
+  public.is_admin()
+  or (
+    public.get_my_role() = 'trainer'
+    and (user_id is null or trainer_id = auth.uid() or public.is_trainer_of(user_id))
+  )
+)
+with check (
+  public.is_admin()
+  or (
+    public.get_my_role() = 'trainer'
+    and (user_id is null or trainer_id = auth.uid() or public.is_trainer_of(user_id))
+  )
+);
+
+-- 3. Tabelas de Turmas do Personal Trainer
+create table if not exists public.training_classes (
+  id uuid primary key default gen_random_uuid(),
+  trainer_id uuid not null references public.profiles(id) on delete cascade,
+  nome text not null,
+  esporte text not null default '',
+  descricao text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.training_class_members (
+  class_id uuid not null references public.training_classes(id) on delete cascade,
+  student_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (class_id, student_id)
+);
+
+alter table public.training_classes enable row level security;
+alter table public.training_class_members enable row level security;
+
+drop policy if exists "training_classes_access_policy" on public.training_classes;
+create policy "training_classes_access_policy" on public.training_classes
+for all to authenticated
+using (
+  trainer_id = auth.uid()
+  or public.is_admin()
+  or exists (
+    select 1 from public.training_class_members m
+    where m.class_id = training_classes.id and m.student_id = auth.uid()
+  )
+)
+with check (
+  trainer_id = auth.uid()
+  or public.is_admin()
+);
+
+drop policy if exists "training_class_members_access_policy" on public.training_class_members;
+create policy "training_class_members_access_policy" on public.training_class_members
+for all to authenticated
+using (
+  student_id = auth.uid()
+  or public.is_admin()
+  or exists (
+    select 1 from public.training_classes c
+    where c.id = training_class_members.class_id and c.trainer_id = auth.uid()
+  )
+)
+with check (
+  public.is_admin()
+  or exists (
+    select 1 from public.training_classes c
+    where c.id = training_class_members.class_id and c.trainer_id = auth.uid()
+  )
+);
+
+

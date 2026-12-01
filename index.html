@@ -191,6 +191,30 @@
     </form>
   </dialog>
 
+  <!-- Diálogo para Criar/Editar Treino Esportivo (separado por esporte) -->
+  <dialog id="sport-workout-dialog" class="dialog">
+    <form id="sport-workout-form" method="dialog" data-form="sport-workout">
+      <h2 id="sport-workout-dialog-title">Novo treino esportivo</h2>
+      <p class="sub" style="margin-bottom:8px">Selecione o esporte e defina os fundamentos, drills ou atividades do treino esportivo.</p>
+      <input type="hidden" name="swid" />
+      <input type="hidden" name="target_user_id" />
+      <label class="field">
+        <span>Esporte *</span>
+        <select name="esporte" id="swf-esporte" required></select>
+      </label>
+      <label class="field"><span>Nome do treino esportivo *</span><input name="nome" id="swf-nome" required placeholder="Ex.: Fundamentos de Arremesso e Drible" /></label>
+      <label class="field"><span>Foco / Objetivo técnico</span><input name="foco" id="swf-foco" placeholder="Ex.: Agilidade, passe e finalização" /></label>
+      <label class="field"><span>Observações / Instruções (opcional)</span><input name="descricao" id="swf-descricao" placeholder="Ex.: Manter ritmo alto com 1 min de pausa entre blocos" /></label>
+      <div class="ex-head"><span>Atividade / Drill</span><span>Blocos</span><span>Meta / Tempo</span><span></span></div>
+      <div id="sw-rows" class="ex-rows"></div>
+      <button type="button" class="btn ghost small" data-action="add-sw-row">+ Adicionar atividade</button>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-action="close-sport-dialog">Cancelar</button>
+        <button type="submit" class="btn primary">Salvar treino esportivo</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Diálogo de Questionamento de Falta (24h após último treino) -->
   <dialog id="missed-workout-dialog" class="dialog">
     <form id="missed-workout-form" method="dialog" data-form="missed-workout">

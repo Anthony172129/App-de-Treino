@@ -14,6 +14,8 @@ const SESSION_KEY = 'pulso-session-v2';
 const CATALOG_CACHE_KEY = 'pulso-exercises-catalog-v1';
 const AI_SETTINGS_CACHE_KEY = 'pulso-ai-settings-v1';
 const SPORTS_CACHE_KEY = 'pulso-sports-catalog-v1';
+const SPORT_WORKOUTS_CACHE_KEY = 'pulso-sport-workouts-v1';
+const CLASSES_CACHE_KEY = 'pulso-training-classes-v1';
 
 const DEFAULT_SPORTS_NAMES = [
   'Atletismo', 'Badminton', 'Basquete', 'Beach Tennis', 'Beisebol', 'Boxe',
@@ -59,6 +61,7 @@ const DEFAULT_STATE = {
     email: '',
     avatarUrl: '',
     esporte: '',
+    sportPlanEnabled: false,
     role: 'user', // 'admin' | 'trainer' | 'user'
     trainer_id: null,
     nascimento: { dia: 1, mes: 1, ano: 2000 },
@@ -92,6 +95,7 @@ const DEFAULT_STATE = {
   trainingDays: [1, 2, 3, 4, 5, 6],
   bestStreak: 0,
   workouts: [],
+  sportWorkouts: [],
   measures: [],
   log: {},
 };
@@ -222,8 +226,15 @@ let studentMeasuresMap = {};
 let activeStudentMeasuresId = null;
 let editingStudentId = null;      // aluno selecionado na visão do Personal (Meus Alunos -> Editar)
 let editingStudentSection = null; // null (lista: Dados/Medidas/Treinos) | 'dados' | 'medidas' | 'treinos'
+let studentTrainingTab = 'resumo'; // 'resumo' | 'fisico' | 'esportivo'
+let myTrainingTab = 'resumo';      // 'resumo' | 'fisico' | 'esportivo' (visão do Aluno quando habilitado)
 let showNewStudentForm = false;   // controla abertura do formulário "Registrar Novo Aluno"
+let showNewClassForm = false;     // controla abertura do formulário "Criar Turma"
+let editingClassId = null;        // turma em edição na visão do Personal
 let editingSportId = null;        // esporte em edição no /admin/sports
+let sportWorkoutsCatalog = [];    // modelos gerais de treinos esportivos (user_id == null)
+let studentSportWorkoutsMap = {}; // { [studentId]: [sportWorkout, ...] }
+let trainerClasses = [];          // turmas criadas pelo Personal
 
 // Retorna o papel efetivo no /app (permite ao Admin simular visão de Aluno ou de Personal Trainer)
 function getEffectiveRole() {
@@ -249,6 +260,34 @@ function loadLocalSports() {
 function saveLocalSports(list) {
   sportsList = sortSports(list);
   localStorage.setItem(SPORTS_CACHE_KEY, JSON.stringify(sportsList));
+}
+function loadLocalSportWorkouts() {
+  try {
+    const raw = localStorage.getItem(SPORT_WORKOUTS_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) { /* ignora */ }
+  return [];
+}
+function saveLocalSportWorkouts(list) {
+  sportWorkoutsCatalog = Array.isArray(list) ? list : [];
+  localStorage.setItem(SPORT_WORKOUTS_CACHE_KEY, JSON.stringify(sportWorkoutsCatalog));
+}
+function loadLocalClasses() {
+  try {
+    const raw = localStorage.getItem(CLASSES_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) { /* ignora */ }
+  return [];
+}
+function saveLocalClasses(list) {
+  trainerClasses = Array.isArray(list) ? list : [];
+  localStorage.setItem(CLASSES_CACHE_KEY, JSON.stringify(trainerClasses));
 }
 
 function loadAccounts() {
@@ -482,20 +521,21 @@ async function syncProfileToSupabase() {
       training_days: S.trainingDays || [1, 2, 3, 4, 5, 6],
       last_workout_at: Number(S.lastWorkoutAt) || 0,
       missed_reasons: S.missedReasons || [],
-      notifications: { ...(S.notifications || {}), avatarUrl: p.avatarUrl || '', esporte: p.esporte || '' },
+      notifications: { ...(S.notifications || {}), avatarUrl: p.avatarUrl || '', esporte: p.esporte || '', sportPlanEnabled: Boolean(p.sportPlanEnabled) },
       configurado: Boolean(p.configurado),
     };
     const { error } = await sb.from('profiles').upsert({
       ...basePayload,
       avatar_url: p.avatarUrl || '',
       esporte: p.esporte || '',
+      sport_plan_enabled: Boolean(p.sportPlanEnabled),
     });
     // Fallback caso o usuário ainda não tenha rodado o ALTER TABLE no Supabase
     if (error && /column|schema cache/i.test(error.message || '')) {
       await sb.from('profiles').upsert(basePayload);
     }
   } catch (err) {
-    console.warn('Falha ao atualizar perfil no Supabase:', err.message || err);
+    console.warn('Falha ao atualizar perfil:', err.message || err);
   }
 }
 
@@ -512,6 +552,7 @@ async function fetchUserDataFromSupabase(userId, email) {
       catalogRes,
       aiRes,
       sportsRes,
+      sportWorkoutsRes,
     ] = await Promise.all([
       sb.from('profiles').select('*').eq('id', userId).maybeSingle(),
       sb.from('workouts').select('*, workout_exercises(*)').eq('user_id', userId).order('ordem', { ascending: true }),
@@ -522,6 +563,7 @@ async function fetchUserDataFromSupabase(userId, email) {
       sb.from('exercises_catalog').select('*').order('grupo_muscular', { ascending: true }),
       sb.from('ai_settings').select('*').eq('id', 1).maybeSingle(),
       sb.from('sports_catalog').select('*').order('nome', { ascending: true }),
+      sb.from('sport_workouts').select('*').or(`user_id.eq.${userId},user_id.is.null`).order('ordem', { ascending: true }),
     ]);
 
     if (catalogRes.data && catalogRes.data.length) {
@@ -545,6 +587,7 @@ async function fetchUserDataFromSupabase(userId, email) {
         trainer_id: pf.trainer_id || null,
         avatarUrl: pf.avatar_url || pf.notifications?.avatarUrl || '',
         esporte: pf.esporte || pf.notifications?.esporte || '',
+        sportPlanEnabled: Boolean(pf.sport_plan_enabled ?? pf.notifications?.sportPlanEnabled ?? false),
         nascimento: pf.nascimento || { dia: 1, mes: 1, ano: 2000 },
         sexo: pf.sexo || 'm',
         idade: Number(pf.idade) || 25,
@@ -580,6 +623,23 @@ async function fetchUserDataFromSupabase(userId, email) {
           carga: String(ex.carga || ''),
         })),
     }));
+
+    if (sportWorkoutsRes && !sportWorkoutsRes.error && Array.isArray(sportWorkoutsRes.data)) {
+      const templates = sportWorkoutsRes.data.filter(sw => !sw.user_id);
+      if (templates.length) saveLocalSportWorkouts(templates);
+      st.sportWorkouts = sportWorkoutsRes.data
+        .filter(sw => String(sw.user_id) === String(userId))
+        .map(sw => ({
+          id: sw.id,
+          esporte: sw.esporte || '',
+          user_id: sw.user_id,
+          trainer_id: sw.trainer_id || null,
+          nome: sw.nome,
+          foco: sw.foco || '',
+          descricao: sw.descricao || '',
+          itens: Array.isArray(sw.itens) ? sw.itens : [],
+        }));
+    }
 
     st.log = {};
     const ensureDay = k => (st.log[k] ||= EMPTY_DAY());
@@ -706,6 +766,55 @@ async function fetchAllProfilesForAdminOrTrainer() {
       if (!sErr && allS && allS.length) {
         saveLocalSports(allS);
       }
+
+      const { data: allSW, error: swErr } = await sb
+        .from('sport_workouts')
+        .select('*')
+        .order('ordem', { ascending: true });
+      if (!swErr && Array.isArray(allSW)) {
+        const templates = allSW.filter(x => !x.user_id);
+        saveLocalSportWorkouts(templates);
+        const swGrouped = {};
+        allSW.filter(x => x.user_id).forEach(x => {
+          const uidKey = String(x.user_id);
+          (swGrouped[uidKey] ||= []).push({
+            id: x.id,
+            esporte: x.esporte || '',
+            user_id: x.user_id,
+            trainer_id: x.trainer_id || null,
+            nome: x.nome,
+            foco: x.foco || '',
+            descricao: x.descricao || '',
+            itens: Array.isArray(x.itens) ? x.itens : [],
+          });
+        });
+        studentSportWorkoutsMap = swGrouped;
+      }
+
+      const { data: allCls, error: clsErr } = await sb
+        .from('training_classes')
+        .select('*')
+        .order('created_at', { ascending: false });
+      const { data: allMem, error: memErr } = await sb
+        .from('training_class_members')
+        .select('*');
+      if (!clsErr && Array.isArray(allCls)) {
+        const memMap = {};
+        if (!memErr && Array.isArray(allMem)) {
+          allMem.forEach(m => {
+            (memMap[String(m.class_id)] ||= []).push(String(m.student_id));
+          });
+        }
+        saveLocalClasses(allCls.map(c => ({
+          id: c.id,
+          trainer_id: c.trainer_id,
+          nome: c.nome,
+          esporte: c.esporte || '',
+          descricao: c.descricao || '',
+          member_ids: memMap[String(c.id)] || [],
+        })));
+      }
+
       if (allProfilesList.length) return allProfilesList;
     } catch (e) { /* fallback local */ }
   }
@@ -725,13 +834,17 @@ async function fetchAllProfilesForAdminOrTrainer() {
 
   const localMap = {};
   const localMeasures = {};
+  const localSW = {};
   allProfilesList.forEach(u => {
     const st = loadUserState(u.email);
     localMap[String(u.id)] = st.workouts || [];
     localMeasures[String(u.id)] = st.measures || [];
+    localSW[String(u.id)] = st.sportWorkouts || [];
   });
   studentWorkoutsMap = localMap;
   studentMeasuresMap = localMeasures;
+  studentSportWorkoutsMap = localSW;
+  trainerClasses = loadLocalClasses();
   return allProfilesList;
 }
 
@@ -1447,6 +1560,36 @@ function renderAdminSports() {
         `).join('') : '<p class="empty">Nenhum esporte cadastrado.</p>'}
       </ul>
     </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2>${ICON.dumbbellInline} Banco de Treinos Esportivos (${sportWorkoutsCatalog.length})</h2>
+        <p class="sub">Cadastre modelos de treinos esportivos vinculados a um esporte do catálogo. Quando o Personal editar um aluno, os modelos já aparecem filtrados pelo esporte selecionado nos Dados do aluno.</p>
+      </div>
+      <button type="button" class="btn primary small" data-action="new-sport-workout-template">${ICON.plus}<span>Novo Modelo Esportivo</span></button>
+    </div>
+    ${sportWorkoutsCatalog.length ? `
+      <div style="display:grid;gap:10px;margin-top:8px">
+        ${[...sportWorkoutsCatalog].sort((a, b) => String(a.esporte || '').localeCompare(String(b.esporte || ''), 'pt-BR')).map(sw => `
+          <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2)">
+            <div>
+              <div class="t"><span class="role-chip trainer" style="margin-right:6px">${esc(sw.esporte || 'Geral')}</span><b>${esc(sw.nome)}</b> ${sw.foco ? `— <span style="color:var(--muted)">${esc(sw.foco)}</span>` : ''}</div>
+              ${sw.descricao ? `<div class="m" style="margin-top:3px">${esc(sw.descricao)}</div>` : ''}
+              <div class="m" style="margin-top:4px;color:var(--text)">
+                ${(sw.itens || []).length
+                  ? sw.itens.map(it => `${esc(it.nome)} (${it.series}x ${esc(it.reps)})`).join(' · ')
+                  : 'Sem atividades detalhadas.'}
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn ghost small" data-action="edit-sport-workout" data-id="${esc(sw.id)}">Editar</button>
+              <button type="button" class="btn danger small" data-action="del-sport-workout" data-id="${esc(sw.id)}">Excluir</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>` : '<p class="empty">Nenhum modelo de treino esportivo cadastrado ainda.</p>'}
   </div>`;
 }
 
@@ -1647,14 +1790,50 @@ function renderAlunos() {
         </div>`;
       }
 
-      // 4. Seção TREINOS (Ver, Acrescentar, Editar e Excluir treinos do aluno)
-      return `
-      ${backToOptions}
+      // 4. Seção TREINOS (Top Tabs: Resumo Geral | Treinos Físicos | Treinos Esportivos)
+      const stSportWorkoutsAll = studentSportWorkoutsMap[String(st.id)] || [];
+      const stSportWorkouts = stSport
+        ? stSportWorkoutsAll.filter(sw => !sw.esporte || sw.esporte.toLowerCase() === stSport.toLowerCase())
+        : stSportWorkoutsAll;
+      const sportPlanOn = Boolean(st.sport_plan_enabled ?? st.notifications?.sportPlanEnabled ?? false);
+      const matchingTemplates = stSport
+        ? sportWorkoutsCatalog.filter(t => String(t.esporte || '').toLowerCase() === stSport.toLowerCase())
+        : sportWorkoutsCatalog;
+      const activeStTab = ['resumo', 'fisico', 'esportivo'].includes(studentTrainingTab) ? studentTrainingTab : 'resumo';
+
+      const resumoGeralView = `
+      <div class="nutri-summary-grid">
+        <div class="card nutri-summary-card">
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:8px">${ICON.dumbbellInline}<h2 style="margin:0">Treinos Físicos</h2></div>
+            <b class="c-lime">${stWorkouts.length}</b>
+          </div>
+          <p class="note" style="margin:0">${stWorkouts.length
+            ? `${stWorkouts.length} ${stWorkouts.length === 1 ? 'ficha física ativa' : 'fichas físicas ativas'} para ${esc(stName.split(' ')[0])}.`
+            : 'Nenhuma ficha física cadastrada ainda.'}</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+            <button type="button" class="btn primary small" data-action="set-student-training-tab" data-id="fisico">Gerenciar Físicos →</button>
+          </div>
+        </div>
+
+        <div class="card nutri-summary-card">
+          <div class="card-head">
+            <div style="display:flex;align-items:center;gap:8px">${ICON.trophy}<h2 style="margin:0">Treinos Esportivos</h2></div>
+            <span class="role-chip ${sportPlanOn ? 'user' : ''}">${sportPlanOn ? 'Habilitado' : 'Desativado'}</span>
+          </div>
+          <p class="note" style="margin:0">Esporte do aluno: <b style="color:var(--text)">${esc(stSport || 'Não definido nos Dados')}</b> · ${stSportWorkouts.length} ${stSportWorkouts.length === 1 ? 'treino' : 'treinos'}.</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+            <button type="button" class="btn body small" data-action="set-student-training-tab" data-id="esportivo">Gerenciar Esportivos →</button>
+          </div>
+        </div>
+      </div>`;
+
+      const treinosFisicosView = `
       <div class="card">
         <div class="card-head">
           <div>
-            <h2>${ICON.dumbbellInline} Treinos de ${esc(stName)} (${stWorkouts.length})</h2>
-            <p class="sub">Acrescente novas fichas, edite exercícios/séries ou exclua treinos deste aluno.</p>
+            <h2>${ICON.dumbbellInline} Treinos Físicos de ${esc(stName)} (${stWorkouts.length})</h2>
+            <p class="sub">Acrescente novas fichas, edite exercícios/séries ou exclua treinos físicos deste aluno.</p>
           </div>
           <button type="button" class="btn primary small" data-action="prescribe-workout" data-id="${esc(st.id)}" data-name="${esc(stName)}">${ICON.plus}<span>Acrescentar Treino</span></button>
         </div>
@@ -1678,12 +1857,90 @@ function renderAlunos() {
               </div>
             `).join('')}
           </div>
-        ` : '<p class="empty" style="padding:12px 0">Este aluno ainda não possui fichas de treino. Clique em "Acrescentar Treino".</p>'}
+        ` : '<p class="empty" style="padding:12px 0">Este aluno ainda não possui fichas de treino físico. Clique em "Acrescentar Treino".</p>'}
       </div>`;
+
+      const treinosEsportivosView = `
+      <div class="reminder-card ${sportPlanOn ? '' : 'disabled'}">
+        <div class="reminder-head">
+          <div class="reminder-title-wrap">
+            ${ICON.trophy}
+            <div>
+              <h2 style="margin:0">Planilha de Treinos Esportivos</h2>
+              <p class="note" style="margin:2px 0 0">${sportPlanOn
+                ? `Habilitada para ${esc(stName.split(' ')[0])} · O aluno verá as abas de Treinos Físicos e Treinos Esportivos.`
+                : 'Desabilitada · Ative o botão ao lado para exibir treinos esportivos na tela do aluno.'}</p>
+            </div>
+          </div>
+          <label class="switch" title="Habilitar ou desabilitar planilha de Treinos Esportivos para este aluno">
+            <input type="checkbox" data-action="toggle-student-sport-plan" data-id="${esc(st.id)}" ${sportPlanOn ? 'checked' : ''} />
+            <span class="switch-track"></span>
+          </label>
+        </div>
+
+        <div class="reminder-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <p class="note" style="margin:0">Filtro automático pelo esporte nos Dados: <b style="color:var(--text)">${esc(stSport || 'Todos os esportes (defina um esporte em Dados)')}</b></p>
+            <button type="button" class="btn primary small" data-action="new-student-sport-workout" data-id="${esc(st.id)}" data-sport="${esc(stSport)}" data-name="${esc(stName)}" ${sportPlanOn ? '' : 'disabled'}>${ICON.plus}<span>Novo Treino Esportivo</span></button>
+          </div>
+
+          ${stSportWorkouts.length ? `
+            <div style="display:grid;gap:10px">
+              ${stSportWorkouts.map(sw => `
+                <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2)">
+                  <div>
+                    <div class="t"><span class="role-chip trainer" style="margin-right:6px">${esc(sw.esporte || stSport || 'Esporte')}</span><b>${esc(sw.nome)}</b> ${sw.foco ? `— <span style="color:var(--muted)">${esc(sw.foco)}</span>` : ''}</div>
+                    ${sw.descricao ? `<div class="m" style="margin-top:3px">${esc(sw.descricao)}</div>` : ''}
+                    <div class="m" style="margin-top:4px;color:var(--text)">
+                      ${(sw.itens || []).length
+                        ? sw.itens.map(it => `${esc(it.nome)} (${it.series}x ${esc(it.reps)})`).join(' · ')
+                        : 'Sem atividades detalhadas.'}
+                    </div>
+                  </div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button type="button" class="btn ghost small" data-action="edit-student-sport-workout" data-id="${esc(sw.id)}" data-student-id="${esc(st.id)}" data-student-name="${esc(stName)}" ${sportPlanOn ? '' : 'disabled'}>Editar</button>
+                    <button type="button" class="btn danger small" data-action="del-student-sport-workout" data-id="${esc(sw.id)}" data-student-id="${esc(st.id)}" ${sportPlanOn ? '' : 'disabled'}>Excluir</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>` : `<p class="empty" style="padding:10px 0">Nenhum treino esportivo${stSport ? ` de ${esc(stSport)}` : ''} atribuído a este aluno ainda.</p>`}
+
+          ${matchingTemplates.length ? `
+            <div style="padding-top:12px;box-shadow:0 -1px 0 var(--line)">
+              <div class="group-title" style="margin-top:0"><span>Modelos prontos${stSport ? ` de ${esc(stSport)}` : ''} (${matchingTemplates.length})</span></div>
+              <div style="display:grid;gap:8px">
+                ${matchingTemplates.map(tpl => `
+                  <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2)">
+                    <div>
+                      <div class="t"><span class="role-chip" style="margin-right:6px">${esc(tpl.esporte)}</span><b>${esc(tpl.nome)}</b></div>
+                      <div class="m">${esc(tpl.foco || tpl.descricao || `${(tpl.itens || []).length} atividades`)}</div>
+                    </div>
+                    <button type="button" class="btn ghost small" data-action="apply-sport-template" data-id="${esc(tpl.id)}" data-student-id="${esc(st.id)}" ${sportPlanOn ? '' : 'disabled'}>+ Aplicar</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>` : ''}
+        </div>
+      </div>`;
+
+      return `
+      ${backToOptions}
+      <div class="top-tabs" role="tablist" aria-label="Abas de Treino do Aluno">
+        <button type="button" class="top-tab ${activeStTab === 'resumo' ? 'active' : ''}" data-action="set-student-training-tab" data-id="resumo">Resumo Geral</button>
+        <button type="button" class="top-tab ${activeStTab === 'fisico' ? 'active' : ''}" data-action="set-student-training-tab" data-id="fisico">${ICON.dumbbellInline}<span>Treinos Físicos</span></button>
+        <button type="button" class="top-tab ${activeStTab === 'esportivo' ? 'active' : ''}" data-action="set-student-training-tab" data-id="esportivo">${ICON.trophy}<span>Treinos Esportivos</span></button>
+      </div>
+      ${activeStTab === 'resumo' ? resumoGeralView : activeStTab === 'fisico' ? treinosFisicosView : treinosEsportivosView}`;
     }
   }
 
-  // Visão principal de Meus Alunos: botão "Registrar Novo Aluno" que abre o formulário + 1 botão "Editar" por aluno
+  // Visão principal de Meus Alunos: botões "Registrar Novo Aluno" e "Criar Turma" + "Minhas Turmas" + lista de alunos com 1 botão "Editar"
+  const myClasses = trainerClasses.filter(c =>
+    S.profile.role === 'admin' ? true : String(c.trainer_id) === String(currentUserId)
+  );
+  const editingCls = editingClassId ? myClasses.find(c => String(c.id) === String(editingClassId)) : null;
+  const sortedSports = sortSports(sportsList);
+
   const newStudentFormCard = showNewStudentForm ? `
   <div class="card">
     <div class="card-head" style="margin-bottom:6px">
@@ -1715,8 +1972,87 @@ function renderAlunos() {
     </form>
   </div>` : '';
 
+  const newClassFormCard = showNewClassForm ? `
+  <div class="card">
+    <div class="card-head" style="margin-bottom:6px">
+      <div>
+        <h2>${ICON.users} ${editingCls ? 'Editar Turma' : 'Criar Turma'}</h2>
+        <p class="sub" style="margin-bottom:0">Agrupe seus alunos registrados em uma turma para treinos coletivos (ex.: Basquete, Futsal, Corrida).</p>
+      </div>
+      <button type="button" class="btn ghost small" data-action="toggle-new-class-form">Fechar</button>
+    </div>
+    <form class="form" data-form="trainer-save-class">
+      <input type="hidden" name="class_id" value="${esc(editingCls?.id || '')}" />
+      <div class="row-2">
+        <label class="field">
+          <span>Nome da turma *</span>
+          <input name="nome" type="text" required value="${esc(editingCls?.nome || '')}" placeholder="Ex.: Futsal Sub-17" />
+        </label>
+        <label class="field">
+          <span>Esporte / Modalidade</span>
+          <select name="esporte">
+            <option value="">— Selecione o esporte (opcional) —</option>
+            ${sortedSports.map(sp => `<option value="${esc(sp.nome)}" ${editingCls?.esporte === sp.nome ? 'selected' : ''}>${esc(sp.nome)}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        <span>Descrição / Horário (opcional)</span>
+        <input name="descricao" type="text" value="${esc(editingCls?.descricao || '')}" placeholder="Ex.: Segundas e Quartas às 19h" />
+      </label>
+      <div class="field">
+        <span>Selecione os alunos da turma (${myStudents.length} disponíveis):</span>
+        ${myStudents.length ? `
+          <div class="student-check-grid">
+            ${myStudents.map(st => {
+              const checked = (editingCls?.member_ids || []).includes(String(st.id));
+              return `
+              <label class="student-check-item">
+                <input type="checkbox" name="members" value="${esc(st.id)}" ${checked ? 'checked' : ''} />
+                <div style="min-width:0">
+                  <div style="font-weight:600;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(st.nome || 'Aluno')}</div>
+                  <div class="m" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(st.email || '')}</div>
+                </div>
+              </label>`;
+            }).join('')}
+          </div>` : '<p class="empty" style="padding:8px 0">Cadastre alunos primeiro para poder adicioná-los a uma turma.</p>'}
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="submit" class="btn primary">${ICON.check}<span>${editingCls ? 'Salvar alterações da turma' : 'Criar Turma'}</span></button>
+        <button type="button" class="btn ghost" data-action="toggle-new-class-form">Cancelar</button>
+      </div>
+    </form>
+  </div>` : '';
+
+  const classesListCard = myClasses.length ? `
+  <div class="card">
+    <h2>${ICON.trophy} Minhas Turmas (${myClasses.length})</h2>
+    <p class="sub">Turmas criadas para organização de treinos em grupo.</p>
+    <div style="display:grid;gap:12px;margin-top:8px">
+      ${myClasses.map(cls => {
+        const members = (cls.member_ids || [])
+          .map(mid => myStudents.find(s => String(s.id) === String(mid)) || allProfilesList.find(s => String(s.id) === String(mid)))
+          .filter(Boolean);
+        return `
+        <div class="item" style="grid-template-columns:minmax(0,1fr) auto;align-items:flex-start;background:var(--bg-2);padding:14px 16px">
+          <div>
+            <div class="plan-name" style="font-size:1.05rem">${esc(cls.nome)}${cls.esporte ? ` <span class="role-chip trainer">${esc(cls.esporte)}</span>` : ''}</div>
+            <div class="plan-focus">${cls.descricao ? `${esc(cls.descricao)} · ` : ''}${members.length} ${members.length === 1 ? 'aluno' : 'alunos'}</div>
+            ${members.length ? `<div class="member-pills">${members.map(m => `<span class="member-pill">${esc(m.nome || m.email)}</span>`).join('')}</div>` : ''}
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn ghost small" data-action="edit-class" data-id="${esc(cls.id)}">Editar</button>
+            <button type="button" class="btn danger small" data-action="del-class" data-id="${esc(cls.id)}">Excluir</button>
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+  </div>` : '';
+
   return `
   ${newStudentFormCard}
+  ${newClassFormCard}
+  ${classesListCard}
 
   <div class="card">
     <div class="card-head">
@@ -1725,7 +2061,8 @@ function renderAlunos() {
         <p class="sub">Clique em <b>Editar</b> para gerenciar Dados, Medidas e Treinos de cada aluno.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn primary small" data-action="toggle-new-student-form">${ICON.plus}<span>${showNewStudentForm ? 'Fechar formulário' : 'Registrar Novo Aluno'}</span></button>
+        <button type="button" class="btn primary small" data-action="toggle-new-student-form">${ICON.plus}<span>${showNewStudentForm ? 'Fechar cadastro' : 'Registrar Novo Aluno'}</span></button>
+        <button type="button" class="btn body small" data-action="toggle-new-class-form">${ICON.users}<span>${showNewClassForm ? 'Fechar turma' : 'Criar Turma'}</span></button>
         <button type="button" class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>
       </div>
     </div>
@@ -1927,12 +2264,18 @@ function renderTreinos() {
   const k = dkey(), sessions = peek(k).sessions;
   const effRole = getEffectiveRole();
   const canManageWorkouts = effRole === 'trainer' || effRole === 'admin';
+  const sportEnabled = Boolean(S.profile.sportPlanEnabled);
+  const mySport = S.profile.esporte || '';
+  const allMySportW = Array.isArray(S.sportWorkouts) ? S.sportWorkouts : [];
+  const mySportWorkouts = mySport
+    ? allMySportW.filter(sw => !sw.esporte || sw.esporte.toLowerCase() === mySport.toLowerCase())
+    : allMySportW;
 
-  return `
+  const physicalCard = `
   <div class="card">
     <div class="card-head">
       <div>
-        <h2>Meus treinos</h2>
+        <h2>${ICON.dumbbellInline} ${sportEnabled ? 'Treinos Físicos' : 'Meus treinos'}</h2>
         <p class="sub">${canManageWorkouts
           ? 'Toque em um treino para abrir a ficha e preencher as <b>Repetições e Carga</b> de cada série.'
           : 'Planos prescritos pelo seu Personal Trainer. Toque em um treino para abrir e registrar suas séries.'}</p>
@@ -1957,9 +2300,10 @@ function renderTreinos() {
           <button class="btn ghost small" data-action="edit-workout" data-id="${w.id}">Editar exercícios / séries</button>
           <button class="btn danger small" data-action="del-workout" data-id="${w.id}">Excluir</button>
         </div>` : ''}
-      </div>`).join('') : `<p class="empty">${canManageWorkouts ? 'Nenhum treino cadastrado. Toque em "Criar novo treino".' : 'Nenhum plano de treino prescrito pelo seu Personal Trainer ainda.'}</p>`}
-  </div>
+      </div>`).join('') : `<p class="empty">${canManageWorkouts ? 'Nenhum treino cadastrado. Toque em "Criar novo treino".' : 'Nenhum plano de treino físico prescrito pelo seu Personal Trainer ainda.'}</p>`}
+  </div>`;
 
+  const completedTodayCard = `
   <div class="card">
     <h2>Treinos concluídos hoje</h2>
     <p class="sub">${sessions.length ? `${fmt(kcalOut(k))} kcal gastas hoje` : 'Nenhum treino finalizado hoje ainda.'}</p>
@@ -1972,8 +2316,79 @@ function renderTreinos() {
         </div>
         <div class="val">${fmt(s.kcal)} kcal</div>
         ${del('del-session', s.id)}
-      </li>`).join('')}</ul>` : '<p class="empty">Toque em "Abrir e treinar" em um dos seus treinos acima para preencher suas séries.</p>'}
+      </li>`).join('')}</ul>` : '<p class="empty">Toque em "Abrir e treinar" em um dos seus treinos para preencher suas séries.</p>'}
   </div>`;
+
+  // Se o Personal NÃO habilitou Treinos Esportivos, exibe a tela padrão de Treinos Físicos
+  if (!sportEnabled) {
+    return `${physicalCard}${completedTodayCard}`;
+  }
+
+  // Quando habilitado pelo Personal: exibe Top Tabs (Resumo Geral | Treinos Físicos | Treinos Esportivos)
+  const activeTab = ['resumo', 'fisico', 'esportivo'].includes(myTrainingTab) ? myTrainingTab : 'resumo';
+
+  const sportCard = `
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2>${ICON.trophy} Treinos Esportivos${mySport ? ` · ${esc(mySport)}` : ''}</h2>
+        <p class="sub">Planilha esportiva prescrita pelo seu Personal Trainer.</p>
+      </div>
+    </div>
+    ${mySportWorkouts.length ? `
+      <div style="display:grid;gap:12px;margin-top:6px">
+        ${mySportWorkouts.map(sw => `
+          <div class="plan" style="padding:16px">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+              <div>
+                <div class="plan-name">${esc(sw.nome)} <span class="role-chip trainer">${esc(sw.esporte || mySport || 'Esporte')}</span></div>
+                ${sw.foco ? `<div class="plan-focus">${esc(sw.foco)}</div>` : ''}
+                ${sw.descricao ? `<p class="note" style="margin:6px 0 0">${esc(sw.descricao)}</p>` : ''}
+              </div>
+            </div>
+            ${(sw.itens || []).length ? `
+              <ul class="list" style="margin-top:10px">
+                ${sw.itens.map((it, idx) => `
+                  <li class="item" style="background:var(--bg-2)">
+                    <div>
+                      <div class="t">${idx + 1}. ${esc(it.nome)}</div>
+                      <div class="m">${it.series} ${Number(it.series) === 1 ? 'bloco' : 'blocos'} · Meta: ${esc(it.reps)}</div>
+                    </div>
+                  </li>`).join('')}
+              </ul>` : ''}
+          </div>`).join('')}
+      </div>` : `<p class="empty">Nenhum treino esportivo${mySport ? ` de ${esc(mySport)}` : ''} cadastrado pelo seu Personal Trainer ainda.</p>`}
+  </div>`;
+
+  const resumoView = `
+  <div class="nutri-summary-grid">
+    <div class="card nutri-summary-card">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:8px">${ICON.dumbbellInline}<h2 style="margin:0">Treinos Físicos</h2></div>
+        <b class="c-lime">${S.workouts.length}</b>
+      </div>
+      <p class="note" style="margin:0">${S.workouts.length ? `${S.workouts.length} ${S.workouts.length === 1 ? 'ficha física disponível' : 'fichas físicas disponíveis'}.` : 'Nenhuma ficha física ainda.'}</p>
+      <div style="margin-top:4px"><button type="button" class="btn primary small" data-action="set-my-training-tab" data-id="fisico">Abrir Físicos →</button></div>
+    </div>
+
+    <div class="card nutri-summary-card">
+      <div class="card-head">
+        <div style="display:flex;align-items:center;gap:8px">${ICON.trophy}<h2 style="margin:0">Treinos Esportivos</h2></div>
+        <b class="c-water">${mySportWorkouts.length}</b>
+      </div>
+      <p class="note" style="margin:0">${mySport ? `Esporte: <b style="color:var(--text)">${esc(mySport)}</b> · ` : ''}${mySportWorkouts.length} ${mySportWorkouts.length === 1 ? 'treino disponível' : 'treinos disponíveis'}.</p>
+      <div style="margin-top:4px"><button type="button" class="btn water small" data-action="set-my-training-tab" data-id="esportivo">Abrir Esportivos →</button></div>
+    </div>
+  </div>
+  ${completedTodayCard}`;
+
+  return `
+  <div class="top-tabs" role="tablist" aria-label="Abas de Treino">
+    <button type="button" class="top-tab ${activeTab === 'resumo' ? 'active' : ''}" data-action="set-my-training-tab" data-id="resumo">Resumo Geral</button>
+    <button type="button" class="top-tab ${activeTab === 'fisico' ? 'active' : ''}" data-action="set-my-training-tab" data-id="fisico">${ICON.dumbbellInline}<span>Treinos Físicos</span></button>
+    <button type="button" class="top-tab ${activeTab === 'esportivo' ? 'active' : ''}" data-action="set-my-training-tab" data-id="esportivo">${ICON.trophy}<span>Treinos Esportivos</span></button>
+  </div>
+  ${activeTab === 'resumo' ? resumoView : activeTab === 'fisico' ? `${physicalCard}${completedTodayCard}` : sportCard}`;
 }
 
 /* ---------- Tela Unificada: Nutrição & Hidratação (Água + Calorias) ---------- */
@@ -2156,13 +2571,20 @@ function renderNutricao() {
   </div>`;
 
   const activeTab = ['resumo', 'agua', 'calorias'].includes(nutriTab) ? nutriTab : 'resumo';
+  const activeIdx = ['resumo', 'agua', 'calorias'].indexOf(activeTab);
   return `${setupBanner()}
-  <div class="top-tabs" role="tablist" aria-label="Abas de Nutrição">
+  <div class="top-tabs" id="nutri-top-tabs" role="tablist" aria-label="Abas de Nutrição">
     <button type="button" class="top-tab ${activeTab === 'resumo' ? 'active' : ''}" data-action="set-nutri-tab" data-id="resumo">Resumo</button>
     <button type="button" class="top-tab ${activeTab === 'agua' ? 'active' : ''}" data-action="set-nutri-tab" data-id="agua">${ICON.dropInline}<span>Hidratação</span></button>
     <button type="button" class="top-tab ${activeTab === 'calorias' ? 'active' : ''}" data-action="set-nutri-tab" data-id="calorias">${ICON.fireInline}<span>Alimentação</span></button>
   </div>
-  ${activeTab === 'resumo' ? summarySection : activeTab === 'agua' ? waterSection : foodSection}`;
+  <div class="nutri-swipe-viewport" id="nutri-swipe-viewport">
+    <div class="nutri-swipe-track" id="nutri-swipe-track" style="transform:translate3d(-${activeIdx * 33.333333}%,0,0)">
+      <div class="nutri-swipe-pane">${summarySection}</div>
+      <div class="nutri-swipe-pane">${waterSection}</div>
+      <div class="nutri-swipe-pane">${foodSection}</div>
+    </div>
+  </div>`;
 }
 
 /* ---------- Tela: Configurações (Lista -> Lembretes / Conta) ---------- */
@@ -2870,11 +3292,140 @@ const ACTIONS = {
   },
   'toggle-new-student-form': () => {
     showNewStudentForm = !showNewStudentForm;
+    if (showNewStudentForm) { showNewClassForm = false; editingClassId = null; }
     render();
   },
-  'set-nutri-tab': id => {
-    nutriTab = ['resumo', 'agua', 'calorias'].includes(id) ? id : 'resumo';
+  'toggle-new-class-form': () => {
+    showNewClassForm = !showNewClassForm;
+    if (showNewClassForm) showNewStudentForm = false;
+    else editingClassId = null;
     render();
+  },
+  'edit-class': id => {
+    editingClassId = String(id);
+    showNewClassForm = true;
+    showNewStudentForm = false;
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  },
+  'del-class': async id => {
+    const cls = trainerClasses.find(c => String(c.id) === String(id));
+    if (!cls || !confirm(`Excluir a turma "${cls.nome}"?`)) return;
+    if (sb && currentUserId) {
+      try { await sb.from('training_classes').delete().eq('id', id); } catch (e) { /* ignora */ }
+    }
+    saveLocalClasses(trainerClasses.filter(c => String(c.id) !== String(id)));
+    if (String(editingClassId) === String(id)) {
+      editingClassId = null;
+      showNewClassForm = false;
+    }
+    render();
+    toast(`Turma "${cls.nome}" excluída`);
+  },
+  'set-student-training-tab': id => {
+    studentTrainingTab = ['resumo', 'fisico', 'esportivo'].includes(id) ? id : 'resumo';
+    render();
+  },
+  'set-my-training-tab': id => {
+    myTrainingTab = ['resumo', 'fisico', 'esportivo'].includes(id) ? id : 'resumo';
+    render();
+  },
+  'new-sport-workout-template': () => {
+    if (S.profile.role !== 'admin' && getEffectiveRole() !== 'trainer') return toast('Permissão negada.');
+    openSportWorkoutDialog(null, '', '', '');
+  },
+  'new-student-sport-workout': (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar treinos esportivos.');
+    openSportWorkoutDialog(null, id, btn.dataset.name || '', btn.dataset.sport || '');
+  },
+  'edit-sport-workout': id => {
+    const sw = sportWorkoutsCatalog.find(x => String(x.id) === String(id));
+    if (!sw) return toast('Modelo esportivo não encontrado.');
+    openSportWorkoutDialog(sw, '', '', sw.esporte || '');
+  },
+  'edit-student-sport-workout': (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos esportivos.');
+    const studentId = btn.dataset.studentId;
+    const list = studentSportWorkoutsMap[String(studentId)] || [];
+    const sw = list.find(x => String(x.id) === String(id));
+    if (!sw) return toast('Treino esportivo não encontrado.');
+    openSportWorkoutDialog(sw, studentId, btn.dataset.studentName || '', sw.esporte || '');
+  },
+  'del-sport-workout': async id => {
+    const sw = sportWorkoutsCatalog.find(x => String(x.id) === String(id));
+    if (!sw || !confirm(`Excluir o modelo esportivo "${sw.nome}"?`)) return;
+    if (sb) {
+      try { await sb.from('sport_workouts').delete().eq('id', id); } catch (e) { /* ignora */ }
+    }
+    saveLocalSportWorkouts(sportWorkoutsCatalog.filter(x => String(x.id) !== String(id)));
+    render();
+    toast('Modelo esportivo excluído');
+  },
+  'del-student-sport-workout': async (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode excluir treinos esportivos.');
+    const studentId = btn.dataset.studentId;
+    const list = studentSportWorkoutsMap[String(studentId)] || [];
+    const sw = list.find(x => String(x.id) === String(id));
+    if (!sw || !confirm(`Excluir o treino esportivo "${sw.nome}" deste aluno?`)) return;
+    if (sb) {
+      try { await sb.from('sport_workouts').delete().eq('id', id); } catch (e) { /* ignora */ }
+    }
+    const nextList = list.filter(x => String(x.id) !== String(id));
+    studentSportWorkoutsMap[String(studentId)] = nextList;
+    const stProfile = allProfilesList.find(u => String(u.id) === String(studentId));
+    if (stProfile?.email) {
+      const localSt = loadUserState(stProfile.email);
+      localSt.sportWorkouts = nextList;
+      localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
+    }
+    render();
+    toast('Treino esportivo excluído');
+  },
+  'apply-sport-template': async (id, btn) => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode aplicar treinos.');
+    const studentId = btn.dataset.studentId;
+    const tpl = sportWorkoutsCatalog.find(x => String(x.id) === String(id));
+    if (!tpl || !studentId) return;
+    const copy = {
+      id: uid(),
+      esporte: tpl.esporte || '',
+      user_id: studentId,
+      trainer_id: currentUserId,
+      nome: tpl.nome,
+      foco: tpl.foco || '',
+      descricao: tpl.descricao || '',
+      itens: structuredClone(tpl.itens || []),
+    };
+    if (sb) {
+      try {
+        const { data } = await sb.from('sport_workouts').insert({
+          esporte: copy.esporte,
+          user_id: studentId,
+          trainer_id: currentUserId,
+          nome: copy.nome,
+          foco: copy.foco,
+          descricao: copy.descricao,
+          itens: copy.itens,
+          ordem: (studentSportWorkoutsMap[String(studentId)] || []).length + 1,
+        }).select().single();
+        if (data?.id) copy.id = data.id;
+      } catch (e) { /* salva local */ }
+    }
+    const list = (studentSportWorkoutsMap[String(studentId)] ||= []);
+    list.push(copy);
+    const stProfile = allProfilesList.find(u => String(u.id) === String(studentId));
+    if (stProfile?.email) {
+      const localSt = loadUserState(stProfile.email);
+      localSt.sportWorkouts = list;
+      localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
+    }
+    render();
+    toast(`Treino "${copy.nome}" aplicado ao aluno`);
+  },
+  'add-sw-row': () => addSwRow(),
+  'close-sport-dialog': () => $('#sport-workout-dialog')?.close(),
+  'set-nutri-tab': id => {
+    setNutriTabSmooth(['resumo', 'agua', 'calorias'].includes(id) ? id : 'resumo');
   },
   'open-profile-card': () => {
     const box = $('#profile-card-content');
@@ -2897,6 +3448,7 @@ const ACTIONS = {
     if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar alunos.');
     editingStudentId = String(id);
     editingStudentSection = null; // sempre abre na lista de 3 opções [Dados, Medidas, Treinos]
+    studentTrainingTab = 'resumo';
     render();
     window.scrollTo({ top: 0 });
   },
@@ -2907,6 +3459,7 @@ const ACTIONS = {
   },
   'set-student-section': id => {
     editingStudentSection = ['dados', 'medidas', 'treinos'].includes(id) ? id : null;
+    if (editingStudentSection === 'treinos') studentTrainingTab = 'resumo';
     render();
     window.scrollTo({ top: 0 });
   },
@@ -3188,8 +3741,189 @@ function openWorkoutDialog(w, targetUserId = '', targetStudentName = '') {
   f.nome.focus();
 }
 
+function addSwRow(item = { nome: '', series: 3, reps: '10 min' }) {
+  const row = document.createElement('div');
+  row.className = 'ex-row';
+  row.innerHTML = `<input name="sw-nome" placeholder="Atividade / Drill" value="${esc(item.nome)}" aria-label="Atividade" required />
+    <input name="sw-series" type="number" min="1" max="30" value="${esc(item.series)}" placeholder="Blocos" aria-label="Blocos" required />
+    <input name="sw-reps" value="${esc(item.reps)}" placeholder="Ex: 10 min" aria-label="Meta" required />
+    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover atividade">${ICON.trash}</button>`;
+  $('#sw-rows').appendChild(row);
+  if (!item.nome) row.querySelector('input').focus();
+}
+
+function openSportWorkoutDialog(sw, targetUserId = '', targetStudentName = '', defaultSport = '') {
+  const f = $('#sport-workout-form');
+  if (!f) return;
+  f.reset();
+  const sortedSports = sortSports(sportsList);
+  const selectedSport = sw?.esporte || defaultSport || '';
+  const sportOpts = [...sortedSports];
+  if (selectedSport && !sportOpts.some(s => s.nome.toLowerCase() === selectedSport.toLowerCase())) {
+    sportOpts.push({ id: 'tmp', nome: selectedSport });
+    sportOpts.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }));
+  }
+  const sel = $('#swf-esporte');
+  if (sel) {
+    sel.innerHTML = `<option value="">— Selecione o esporte —</option>` +
+      sportOpts.map(sp => `<option value="${esc(sp.nome)}" ${selectedSport.toLowerCase() === sp.nome.toLowerCase() ? 'selected' : ''}>${esc(sp.nome)}</option>`).join('');
+  }
+  $('#sport-workout-dialog-title').textContent = targetStudentName
+    ? (sw ? `Editar treino esportivo de ${targetStudentName}` : `Novo treino esportivo para ${targetStudentName}`)
+    : (sw ? 'Editar modelo de treino esportivo' : 'Novo modelo de treino esportivo');
+  f.swid.value = sw?.id || '';
+  f.target_user_id.value = targetUserId || '';
+  f.nome.value = sw?.nome || '';
+  f.foco.value = sw?.foco || '';
+  f.descricao.value = sw?.descricao || '';
+  $('#sw-rows').innerHTML = '';
+  (sw?.itens?.length ? sw.itens : [undefined]).forEach(it => addSwRow(it));
+  $('#sport-workout-dialog').showModal();
+  f.nome.focus();
+}
+
 /* ---------- Formulários (Supabase Auth + Tabelas PostgreSQL) ---------- */
 const FORMS = {
+  'trainer-save-class': async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas Personal Trainers podem criar turmas.');
+    const classId = (f.class_id?.value || '').trim();
+    const nome = (f.nome.value || '').trim();
+    const esporte = (f.esporte?.value || '').trim();
+    const descricao = (f.descricao?.value || '').trim();
+    const memberIds = $$('input[name="members"]:checked', f).map(cb => String(cb.value));
+    if (!nome) return toast('Informe o nome da turma.');
+
+    const existing = classId ? trainerClasses.find(c => String(c.id) === String(classId)) : null;
+    let savedId = existing?.id || uid();
+
+    if (sb && currentUserId) {
+      try {
+        if (existing && String(existing.id).length > 10) {
+          await sb.from('training_classes').update({ nome, esporte, descricao }).eq('id', existing.id);
+          await sb.from('training_class_members').delete().eq('class_id', existing.id);
+          if (memberIds.length) {
+            await sb.from('training_class_members').insert(
+              memberIds.map(sid => ({ class_id: existing.id, student_id: sid }))
+            );
+          }
+        } else {
+          const { data: row } = await sb.from('training_classes').insert({
+            trainer_id: currentUserId,
+            nome,
+            esporte,
+            descricao,
+          }).select().single();
+          if (row?.id) {
+            savedId = row.id;
+            if (memberIds.length) {
+              await sb.from('training_class_members').insert(
+                memberIds.map(sid => ({ class_id: row.id, student_id: sid }))
+              );
+            }
+          }
+        }
+      } catch (e) { /* salva local */ }
+    }
+
+    const clsObj = {
+      id: savedId,
+      trainer_id: existing?.trainer_id || currentUserId,
+      nome,
+      esporte,
+      descricao,
+      member_ids: memberIds,
+    };
+    if (existing) {
+      saveLocalClasses(trainerClasses.map(c => (String(c.id) === String(existing.id) ? clsObj : c)));
+    } else {
+      saveLocalClasses([clsObj, ...trainerClasses]);
+    }
+    editingClassId = null;
+    showNewClassForm = false;
+    render();
+    toast(existing ? `Turma "${nome}" atualizada` : `Turma "${nome}" criada com ${memberIds.length} ${memberIds.length === 1 ? 'aluno' : 'alunos'}`);
+  },
+
+  'sport-workout': async f => {
+    if (getEffectiveRole() === 'user' && S.profile.role !== 'admin') {
+      return toast('Apenas Personal Trainers e Administradores podem salvar treinos esportivos.');
+    }
+    const swid = (f.swid.value || '').trim();
+    const targetUserId = (f.target_user_id.value || '').trim();
+    const esporte = (f.esporte.value || '').trim();
+    const nome = (f.nome.value || '').trim();
+    const foco = (f.foco.value || '').trim();
+    const descricao = (f.descricao.value || '').trim();
+    if (!esporte) return toast('Selecione o esporte deste treino.');
+    if (!nome) return toast('Informe o nome do treino esportivo.');
+
+    const itens = $$('.ex-row', f).map(r => ({
+      nome: r.querySelector('[name="sw-nome"]').value.trim(),
+      series: Math.max(1, +r.querySelector('[name="sw-series"]').value || 1),
+      reps: r.querySelector('[name="sw-reps"]').value.trim() || '10 min',
+    })).filter(it => it.nome);
+
+    const isForStudent = Boolean(targetUserId);
+    const targetList = isForStudent ? (studentSportWorkoutsMap[String(targetUserId)] ||= []) : sportWorkoutsCatalog;
+    const existing = swid ? targetList.find(x => String(x.id) === String(swid)) : null;
+    let savedId = existing?.id || uid();
+
+    if (sb) {
+      try {
+        if (existing && String(existing.id).length > 10) {
+          await sb.from('sport_workouts').update({ esporte, nome, foco, descricao, itens }).eq('id', existing.id);
+        } else {
+          const { data: row } = await sb.from('sport_workouts').insert({
+            esporte,
+            user_id: isForStudent ? targetUserId : null,
+            trainer_id: currentUserId || null,
+            nome,
+            foco,
+            descricao,
+            itens,
+            ordem: targetList.length + 1,
+          }).select().single();
+          if (row?.id) savedId = row.id;
+        }
+      } catch (e) { /* salva local */ }
+    }
+
+    const itemObj = {
+      id: savedId,
+      esporte,
+      user_id: isForStudent ? targetUserId : null,
+      trainer_id: currentUserId || null,
+      nome,
+      foco,
+      descricao,
+      itens,
+    };
+
+    if (isForStudent) {
+      if (existing) Object.assign(existing, itemObj);
+      else targetList.push(itemObj);
+      const stProfile = allProfilesList.find(u => String(u.id) === String(targetUserId));
+      if (stProfile?.email) {
+        const localSt = loadUserState(stProfile.email);
+        localSt.sportWorkouts = targetList;
+        localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
+      }
+      $('#sport-workout-dialog')?.close();
+      render();
+      toast(existing ? 'Treino esportivo atualizado' : 'Treino esportivo adicionado ao aluno');
+      return;
+    }
+
+    if (existing) {
+      saveLocalSportWorkouts(sportWorkoutsCatalog.map(x => (String(x.id) === String(existing.id) ? itemObj : x)));
+    } else {
+      saveLocalSportWorkouts([...sportWorkoutsCatalog, itemObj]);
+    }
+    $('#sport-workout-dialog')?.close();
+    render();
+    toast(existing ? 'Modelo esportivo atualizado' : 'Modelo esportivo salvo no catálogo');
+  },
+
   login: async f => {
     const email = f.email.value.trim().toLowerCase();
     const senha = f.senha.value;
@@ -3822,6 +4556,42 @@ document.addEventListener('change', async e => {
     return;
   }
 
+  // 3. Switch booleano para habilitar/desabilitar Planilha de Treinos Esportivos do aluno
+  if (e.target.matches('input[data-action="toggle-student-sport-plan"]')) {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode alterar esta opção.');
+    const studentId = e.target.dataset.id;
+    const enabled = Boolean(e.target.checked);
+    const st = allProfilesList.find(u => String(u.id) === String(studentId));
+    const mergedNotif = { ...(st?.notifications || {}), sportPlanEnabled: enabled };
+
+    if (sb && studentId) {
+      try {
+        const { error } = await sb.from('profiles')
+          .update({ sport_plan_enabled: enabled, notifications: mergedNotif })
+          .eq('id', studentId);
+        if (error && /column|schema cache/i.test(error.message || '')) {
+          await sb.from('profiles').update({ notifications: mergedNotif }).eq('id', studentId);
+        }
+      } catch (err) { /* ignora */ }
+    }
+    if (st) {
+      st.sport_plan_enabled = enabled;
+      st.notifications = mergedNotif;
+      if (st.email) {
+        const localSt = loadUserState(st.email);
+        localSt.profile.sportPlanEnabled = enabled;
+        localStorage.setItem(userStorageKey(st.email), JSON.stringify(localSt));
+      }
+    }
+    if (String(studentId) === String(currentUserId)) {
+      S.profile.sportPlanEnabled = enabled;
+      saveLocalState();
+    }
+    render();
+    toast(enabled ? 'Treinos Esportivos habilitados para o aluno' : 'Treinos Esportivos desabilitados para o aluno');
+    return;
+  }
+
   const sel = e.target.closest('select[data-action]');
   if (!sel) return;
   const action = sel.dataset.action;
@@ -3884,11 +4654,30 @@ document.addEventListener('input', e => {
   }
 });
 
-// Gesto de arrastar o dedo (swipe horizontal) entre as abas de Nutrição: Resumo <-> Hidratação <-> Alimentação
+// Transição suave por arraste horizontal (live drag + snap) entre as abas de Nutrição: Resumo <-> Hidratação <-> Alimentação
 const NUTRI_TABS_ORDER = ['resumo', 'agua', 'calorias'];
+
+function setNutriTabSmooth(tabId) {
+  const validTab = NUTRI_TABS_ORDER.includes(tabId) ? tabId : 'resumo';
+  nutriTab = validTab;
+  const idx = NUTRI_TABS_ORDER.indexOf(validTab);
+  const track = $('#nutri-swipe-track');
+  if (track) {
+    track.style.transition = 'transform .36s cubic-bezier(.22, 1, .36, 1)';
+    track.style.transform = `translate3d(-${idx * 33.333333}%, 0, 0)`;
+    $$('#nutri-top-tabs .top-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.id === validTab);
+    });
+  } else {
+    render();
+  }
+}
+
 let nutriTouchStartX = 0;
 let nutriTouchStartY = 0;
+let nutriTouchStartAt = 0;
 let nutriTouchActive = false;
+let nutriDragLocked = false; // true quando confirmamos gesto horizontal
 
 document.addEventListener('touchstart', e => {
   if (currentArea !== 'app' || route !== 'nutricao' || e.touches.length !== 1) {
@@ -3902,26 +4691,72 @@ document.addEventListener('touchstart', e => {
   }
   nutriTouchStartX = e.touches[0].clientX;
   nutriTouchStartY = e.touches[0].clientY;
+  nutriTouchStartAt = Date.now();
   nutriTouchActive = true;
+  nutriDragLocked = false;
+}, { passive: true });
+
+document.addEventListener('touchmove', e => {
+  if (!nutriTouchActive || currentArea !== 'app' || route !== 'nutricao' || e.touches.length !== 1) return;
+  const dx = e.touches[0].clientX - nutriTouchStartX;
+  const dy = e.touches[0].clientY - nutriTouchStartY;
+
+  if (!nutriDragLocked) {
+    if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 10) {
+      nutriTouchActive = false; // usuário está rolando verticalmente
+      return;
+    }
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+      nutriDragLocked = true;
+    } else {
+      return;
+    }
+  }
+
+  const track = $('#nutri-swipe-track');
+  const viewport = $('#nutri-swipe-viewport');
+  if (!track || !viewport) return;
+
+  const idx = Math.max(0, NUTRI_TABS_ORDER.indexOf(nutriTab));
+  const width = viewport.clientWidth || 1;
+  let adjustedDx = dx;
+  // Resistência suave nas extremidades (elástico)
+  if ((idx === 0 && dx > 0) || (idx === NUTRI_TABS_ORDER.length - 1 && dx < 0)) {
+    adjustedDx = dx * 0.28;
+  }
+  const basePct = -(idx * 33.333333);
+  const deltaPct = (adjustedDx / width) * 33.333333;
+  track.style.transition = 'none';
+  track.style.transform = `translate3d(${basePct + deltaPct}%, 0, 0)`;
 }, { passive: true });
 
 document.addEventListener('touchend', e => {
   if (!nutriTouchActive || currentArea !== 'app' || route !== 'nutricao' || !e.changedTouches.length) {
     nutriTouchActive = false;
+    nutriDragLocked = false;
     return;
   }
-  nutriTouchActive = false;
   const dx = e.changedTouches[0].clientX - nutriTouchStartX;
   const dy = e.changedTouches[0].clientY - nutriTouchStartY;
-  if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+  const dt = Math.max(1, Date.now() - nutriTouchStartAt);
+  const wasLocked = nutriDragLocked;
+  nutriTouchActive = false;
+  nutriDragLocked = false;
 
-  const idx = NUTRI_TABS_ORDER.indexOf(nutriTab);
-  const currentIdx = idx === -1 ? 0 : idx;
-  const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
-  if (nextIdx >= 0 && nextIdx < NUTRI_TABS_ORDER.length) {
-    nutriTab = NUTRI_TABS_ORDER[nextIdx];
-    render();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const idx = Math.max(0, NUTRI_TABS_ORDER.indexOf(nutriTab));
+  const velocity = Math.abs(dx) / dt;
+  const shouldSwitch = (Math.abs(dx) >= 52 || (velocity > 0.35 && Math.abs(dx) >= 28)) && Math.abs(dx) > Math.abs(dy) * 1.15;
+
+  let nextIdx = idx;
+  if (shouldSwitch) {
+    nextIdx = dx < 0 ? Math.min(NUTRI_TABS_ORDER.length - 1, idx + 1) : Math.max(0, idx - 1);
+  }
+
+  if (wasLocked || nextIdx !== idx) {
+    setNutriTabSmooth(NUTRI_TABS_ORDER[nextIdx]);
+    if (nextIdx !== idx) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 }, { passive: true });
 
@@ -3955,6 +4790,8 @@ setInterval(() => {
   await registerServiceWorker();
   catalogExercises = loadLocalCatalog();
   sportsList = loadLocalSports();
+  sportWorkoutsCatalog = loadLocalSportWorkouts();
+  trainerClasses = loadLocalClasses();
   aiSettings = loadLocalAiSettings();
   await initSupabase();
 
