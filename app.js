@@ -1273,8 +1273,10 @@ function urlBase64ToUint8Array(base64String) {
 async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return null;
   try {
-    swRegistration = await navigator.serviceWorker.register('./sw.js', { scope: './' });
-    return swRegistration;
+    const reg = await navigator.serviceWorker.register('./sw.js', { scope: './' });
+    await reg.update().catch(() => {});
+    swRegistration = await navigator.serviceWorker.ready;
+    return swRegistration || reg;
   } catch (e) {
     console.warn('Falha ao registrar Service Worker:', e);
     return null;
@@ -1389,7 +1391,10 @@ if ('serviceWorker' in navigator) {
 }
 
 async function subscribeUserToWebPush() {
-  const reg = swRegistration || (await registerServiceWorker());
+  let reg = swRegistration || (await registerServiceWorker());
+  if (!reg && 'serviceWorker' in navigator) {
+    try { reg = await navigator.serviceWorker.ready; } catch (e) { /* ignora */ }
+  }
   if (!reg || !('pushManager' in reg)) return null;
 
   try {
@@ -1421,7 +1426,8 @@ async function subscribeUserToWebPush() {
     scheduleExactWaterTimer(false);
     return subJson;
   } catch (err) {
-    console.warn('Não foi possível criar assinatura Web Push:', err);
+    console.warn('Não foi possível criar assinatura de notificação:', err);
+    toast(`Erro ao ativar notificações em segundo plano: ${err?.message || err}`);
     return null;
   }
 }
