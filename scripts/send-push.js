@@ -92,9 +92,8 @@ async function run() {
 
   for (const p of profiles || []) {
     const notif = p.notifications || {};
-    const sub = notif.pushSubscription;
+    const sub = p.push_subscription || notif.pushSubscription;
     if (!sub || !sub.endpoint) continue;
-    if (notif.enabled === false) continue;
 
     const [waterRes, mealsRes, sessionsRes] = await Promise.all([
       supabase.from('hydration_logs').select('ml').eq('user_id', p.id).eq('data', br.dkey),
@@ -116,6 +115,7 @@ async function run() {
 
     const messagesToSend = [];
     let notifModified = false;
+    let nextWaterReminderIso = null;
 
     if (FORCE_TEST) {
       messagesToSend.push({
@@ -131,27 +131,32 @@ async function run() {
         return Number.isFinite(h) && Number.isFinite(m) ? (h * 60 + m) : -1;
       };
 
-      // 1. Cobrança de Hidratação (timer por intervalo definido pelo usuário)
-      if (notif.waterEnabled !== false) {
-        const intervalMin = Math.max(1, Number(notif.waterIntervalMin) || 90);
+      // 1. Cobrança de Hidratação via colunas dedicadas (water_reminder_enabled, water_interval_minutes, next_water_reminder)
+      const waterOn = p.water_reminder_enabled === true || (p.water_reminder_enabled == null && notif.waterEnabled !== false);
+      if (waterOn) {
+        const intervalMin = Math.max(1, Number(p.water_interval_minutes || notif.waterIntervalMin) || 30);
         const intervalMs = intervalMin * 60000;
-        const lastRemindAt = Number(notif.lastWaterRemindAt) || 0;
-        const nextDueAt = Number(notif.nextWaterRemindAt) || (lastRemindAt > 0 ? lastRemindAt + intervalMs : 0);
+        const nextDueMs = p.next_water_reminder
+          ? new Date(p.next_water_reminder).getTime()
+          : (Number(notif.nextWaterRemindAt) || 0);
 
-        const waterTimerClosed = nextDueAt > 0 ? (br.timestamp + 60000 >= nextDueAt) : (br.timestamp - lastRemindAt >= intervalMs);
+        const isDue = nextDueMs > 0 ? (br.timestamp >= nextDueMs) : true;
+        const quietOk = process.env.QUIET_HOURS_ENABLED === 'true' ? (br.hour >= 7 && br.hour < 23) : true;
 
-        if (drankMl < waterGoal && waterTimerClosed && (br.hour >= 7 && br.hour <= 23)) {
-          const falta = waterGoal - drankMl;
-          const dueAtExact = nextDueAt > br.timestamp ? nextDueAt : br.timestamp;
+        if (isDue && quietOk) {
+          const falta = Math.max(0, waterGoal - drankMl);
           messagesToSend.push({
-            title: `O timer de água fechou, ${nome}`,
-            body: `Hora de beber água. Você registrou ${drankMl} ml de ${waterGoal} ml hoje (faltam ${falta} ml). Beba 250 ml agora.`,
-            tag: 'pulso-water-timer',
+            title: `Hora de beber água, ${nome}`,
+            body: falta > 0
+              ? `Pausa para se hidratar! Você registrou ${drankMl} ml de ${waterGoal} ml hoje (faltam ${falta} ml). Beba 250 ml agora.`
+              : 'Hora de beber água! Mantenha sua hidratação em dia para o resto do dia.',
+            tag: 'pulso-water-reminder',
             url: './index.html#/app/nutricao',
-            dueAt: dueAtExact,
           });
+          const nextMs = br.timestamp + intervalMs;
+          nextWaterReminderIso = new Date(nextMs).toISOString();
           notif.lastWaterRemindAt = br.timestamp;
-          notif.nextWaterRemindAt = br.timestamp + intervalMs;
+          notif.nextWaterRemindAt = nextMs;
           notifModified = true;
         }
       }
@@ -229,6 +234,7 @@ async function run() {
       }
     }
 
+    let subscriptionInvalid = false;
     for (const msg of messagesToSend) {
       try {
         await webpush.sendNotification(sub, JSON.stringify(msg));
@@ -236,11 +242,25 @@ async function run() {
         console.log(`Push [${msg.tag}] enviado para ${p.email}`);
       } catch (err) {
         console.warn(`Falha ao enviar Push para ${p.email}:`, err.statusCode || err.message);
+        if (err && (err.statusCode === 404 || err.statusCode === 410)) {
+          subscriptionInvalid = true;
+        }
       }
     }
 
-    if (notifModified) {
-      await supabase.from('profiles').update({ notifications: notif }).eq('id', p.id);
+    if (subscriptionInvalid) {
+      await supabase.from('profiles').update({
+        push_subscription: null,
+        water_reminder_enabled: false,
+        next_water_reminder: null,
+      }).eq('id', p.id);
+    } else if (notifModified) {
+      const updatePayload = { notifications: notif };
+      if (nextWaterReminderIso) updatePayload.next_water_reminder = nextWaterReminderIso;
+      const { error: upErr } = await supabase.from('profiles').update(updatePayload).eq('id', p.id);
+      if (upErr && /column|schema cache/i.test(upErr.message || '')) {
+        await supabase.from('profiles').update({ notifications: notif }).eq('id', p.id);
+      }
     }
   }
 

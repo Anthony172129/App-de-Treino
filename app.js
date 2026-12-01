@@ -700,13 +700,24 @@ async function syncProfileToSupabase() {
       notifications: { ...(S.notifications || {}), avatarUrl: p.avatarUrl || '', esporte: p.esporte || '', sportPlanEnabled: Boolean(p.sportPlanEnabled) },
       configurado: Boolean(p.configurado),
     };
+    const notif = S.notifications || {};
+    const waterIntervalMinutes = Math.max(1, Number(notif.waterIntervalMin) || 30);
+    const waterEnabled = Boolean(notif.waterEnabled);
+    const nextWaterReminderIso = waterEnabled && notif.nextWaterRemindAt
+      ? new Date(Number(notif.nextWaterRemindAt)).toISOString()
+      : null;
+
     const { error } = await sb.from('profiles').upsert({
       ...basePayload,
       avatar_url: p.avatarUrl || '',
       esporte: p.esporte || '',
       sport_plan_enabled: Boolean(p.sportPlanEnabled),
+      push_subscription: notif.pushSubscription || null,
+      water_reminder_enabled: waterEnabled,
+      water_interval_minutes: waterIntervalMinutes,
+      next_water_reminder: nextWaterReminderIso,
     });
-    // Fallback caso o usuário ainda não tenha rodado o ALTER TABLE no Supabase
+    // Fallback caso o usuário ainda não tenha rodado o ALTER TABLE no banco
     if (error && /column|schema cache/i.test(error.message || '')) {
       await sb.from('profiles').upsert(basePayload);
     }
@@ -780,7 +791,14 @@ async function fetchUserDataFromSupabase(userId, email) {
         pontuacao: Number(pf.pontuacao) || 0,
         configurado: Boolean(pf.configurado),
       };
-      st.notifications = { ...st.notifications, ...(pf.notifications || {}) };
+      st.notifications = {
+        ...st.notifications,
+        ...(pf.notifications || {}),
+        ...(pf.push_subscription ? { pushSubscription: pf.push_subscription } : {}),
+        ...(pf.water_reminder_enabled != null ? { waterEnabled: Boolean(pf.water_reminder_enabled) } : {}),
+        ...(pf.water_interval_minutes != null ? { waterIntervalMin: Number(pf.water_interval_minutes) } : {}),
+        ...(pf.next_water_reminder ? { nextWaterRemindAt: new Date(pf.next_water_reminder).getTime() } : {}),
+      };
       st.trainingDays = Array.isArray(pf.training_days) ? pf.training_days : [1, 2, 3, 4, 5, 6];
       st.bestStreak = Number(pf.best_streak) || 0;
       st.lastWorkoutAt = Number(pf.last_workout_at) || 0;
@@ -1168,11 +1186,78 @@ function bmiClass(v) {
   return ['Obesidade', 'c-food'];
 }
 
-/* ---------- Sistema de Web Push Notifications Reais (Service Worker + VAPID + Timer Exato de Água) ---------- */
-const VAPID_PUBLIC_KEY = 'BNsRjJvsT-9CCBTZSWEdQ6WgavTeJ8Efwz9vUt2F0Rqx0fPTNbfBsm5fVGmbooYKukQJmDot6jUmWoSkwp08lYw';
+/* ---------- Sistema de Web Push Notifications Reais (Service Worker + VAPID + Agendamento Backend) ---------- */
+const DEFAULT_VAPID_PUBLIC_KEY = 'BNsRjJvsT-9CCBTZSWEdQ6WgavTeJ8Efwz9vUt2F0Rqx0fPTNbfBsm5fVGmbooYKukQJmDot6jUmWoSkwp08lYw';
+
+function getVapidPublicKey() {
+  const fromEnv = typeof resolveEnvVar === 'function'
+    ? resolveEnvVar(['VITE_VAPID_PUBLIC_KEY', 'NEXT_PUBLIC_VAPID_PUBLIC_KEY', 'VAPID_PUBLIC_KEY'])
+    : '';
+  return (fromEnv && !fromEnv.includes('sua_chave')) ? fromEnv : DEFAULT_VAPID_PUBLIC_KEY;
+}
+const VAPID_PUBLIC_KEY = getVapidPublicKey();
 
 let swRegistration = null;
 let waterExactTimeout = null;
+
+async function enableAndSyncWaterPush({ enabled, intervalMin }) {
+  const safeMin = Math.max(1, Math.min(720, Math.round(Number(intervalMin) || Number(S.notifications?.waterIntervalMin) || 30)));
+  S.notifications.waterIntervalMin = safeMin;
+  S.notifications.waterEnabled = Boolean(enabled);
+
+  if (!enabled) {
+    S.notifications.nextWaterRemindAt = 0;
+    if (sb && currentUserId) {
+      try {
+        await sb.from('profiles').update({
+          water_reminder_enabled: false,
+          water_interval_minutes: safeMin,
+          next_water_reminder: null,
+        }).eq('id', currentUserId);
+      } catch (e) { /* fallback via syncProfileToSupabase */ }
+    }
+    return { ok: true, enabled: false };
+  }
+
+  // 1. Solicita permissão nativa do navegador/SO
+  if ('Notification' in window && Notification.permission !== 'granted') {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      toast('Permissão de notificações negada. Ative nas configurações do navegador para receber em segundo plano.');
+    } else {
+      S.notifications.enabled = true;
+    }
+  } else if ('Notification' in window && Notification.permission === 'granted') {
+    S.notifications.enabled = true;
+  }
+
+  // 2. Registra Service Worker e gera inscrição via pushManager.subscribe (VAPID)
+  let subJson = S.notifications.pushSubscription || null;
+  if ('Notification' in window && Notification.permission === 'granted') {
+    const freshSub = await subscribeUserToWebPush();
+    if (freshSub) subJson = freshSub;
+  }
+
+  // 3. Calcula imediatamente o próximo horário (agora + water_interval_minutes)
+  const now = Date.now();
+  const nextMs = now + safeMin * 60000;
+  const nextIso = new Date(nextMs).toISOString();
+  S.notifications.lastWaterRemindAt = now;
+  S.notifications.nextWaterRemindAt = nextMs;
+
+  // 4. Salva diretamente na tabela profiles
+  if (sb && currentUserId) {
+    try {
+      await sb.from('profiles').update({
+        push_subscription: subJson,
+        water_reminder_enabled: true,
+        water_interval_minutes: safeMin,
+        next_water_reminder: nextIso,
+      }).eq('id', currentUserId);
+    } catch (e) { /* fallback via syncProfileToSupabase */ }
+  }
+  return { ok: true, enabled: true, nextIso, hasPush: Boolean(subJson) };
+}
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -5024,12 +5109,11 @@ const FORMS = {
       : `Treino fechado (${formatStopwatch(durationSec * 1000)})`);
   },
 
-  'notif-water': f => {
-    const min = Math.max(1, Math.min(720, Math.round(+f.waterIntervalMin.value || 90)));
-    S.notifications.waterIntervalMin = min;
-    S.notifications.waterEnabled = true;
-    scheduleExactWaterTimer(true);
-    commit(`Lembrete de hidratação configurado para cada ${min} min`);
+  'notif-water': async f => {
+    const min = Math.max(1, Math.min(720, Math.round(+f.waterIntervalMin.value || 30)));
+    await enableAndSyncWaterPush({ enabled: true, intervalMin: min });
+    scheduleExactWaterTimer(false);
+    commit(`Lembrete de hidratação agendado para cada ${min} min`);
   },
 
   'add-meal-time': f => {
@@ -5462,8 +5546,11 @@ document.addEventListener('change', async e => {
     const key = e.target.dataset.id;
     const allowed = ['waterEnabled', 'mealEnabled', 'workoutEnabled'];
     if (!allowed.includes(key)) return;
-    S.notifications[key] = Boolean(e.target.checked);
+    const isChecked = Boolean(e.target.checked);
+    S.notifications[key] = isChecked;
     if (key === 'waterEnabled') {
+      const intervalMin = Math.max(1, Number(S.notifications.waterIntervalMin) || 30);
+      await enableAndSyncWaterPush({ enabled: isChecked, intervalMin });
       scheduleExactWaterTimer(false);
     }
     const labels = {

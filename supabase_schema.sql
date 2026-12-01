@@ -855,5 +855,18 @@ alter table public.workout_sessions
   add column if not exists class_id uuid references public.training_classes(id) on delete set null,
   add column if not exists present_count text not null default '';
 
+-- =========================================================================
+-- ATUALIZAÇÃO: Arquitetura Real de Web Push Notifications (Hidratação no Backend)
+-- =========================================================================
+alter table public.profiles
+  add column if not exists push_subscription jsonb,
+  add column if not exists water_reminder_enabled boolean not null default false,
+  add column if not exists water_interval_minutes integer not null default 30,
+  add column if not exists next_water_reminder timestamptz;
+
+create index if not exists idx_profiles_water_push_due
+  on public.profiles (next_water_reminder)
+  where water_reminder_enabled = true and push_subscription is not null;
+
 
 
