@@ -126,8 +126,8 @@ const TITLES = {
   configuracoes: 'Configurações',
 };
 const ADMIN_TITLES = {
-  users: 'Gestão de Usuários & Roles (RBAC)',
-  catalog: 'Catálogo de Exercícios Base (IA)',
+  users: 'Gestão de Usuários e Funções',
+  catalog: 'Catálogo de Exercícios Base',
   sports: 'Catálogo de Esportes',
   ai: 'Configurações do Motor de IA',
 };
@@ -222,6 +222,7 @@ let studentMeasuresMap = {};
 let activeStudentMeasuresId = null;
 let editingStudentId = null;      // aluno selecionado na visão do Personal (Meus Alunos -> Editar)
 let editingStudentSection = null; // null (lista: Dados/Medidas/Treinos) | 'dados' | 'medidas' | 'treinos'
+let showNewStudentForm = false;   // controla abertura do formulário "Registrar Novo Aluno"
 let editingSportId = null;        // esporte em edição no /admin/sports
 
 // Retorna o papel efetivo no /app (permite ao Admin simular visão de Aluno ou de Personal Trainer)
@@ -354,7 +355,7 @@ async function initSupabase() {
   sb = window.PulsoSupabase ? window.PulsoSupabase.init() : null;
   if (!sb) {
     if (badge) {
-      badge.textContent = 'Aguardando chaves Supabase';
+      badge.textContent = 'Modo offline';
       badge.classList.remove('online');
     }
     catalogExercises = loadLocalCatalog();
@@ -362,7 +363,7 @@ async function initSupabase() {
     return false;
   }
   if (badge) {
-    badge.textContent = 'Supabase Ativo';
+    badge.textContent = 'Conectado';
     badge.classList.add('online');
   }
   return true;
@@ -1005,7 +1006,7 @@ async function sendBrowserNotification(title, body, tag, url = './index.html#/ap
 
 async function requestNotificationPermission() {
   if (!('Notification' in window)) {
-    toast('Neste dispositivo, adicione o site à Tela de Início para ativar Web Push.');
+    toast('Neste dispositivo, adicione o aplicativo à Tela de Início para ativar as notificações.');
     return;
   }
   const perm = await Notification.requestPermission();
@@ -1014,14 +1015,12 @@ async function requestNotificationPermission() {
     const sub = await subscribeUserToWebPush();
     scheduleExactWaterTimer(true);
     await sendBrowserNotification(
-      'Pulso · Web Push Ativado',
-      sub
-        ? 'Seus lembretes ativos serão enviados diretamente na barra de notificações do celular.'
-        : 'Notificações do sistema ativadas na barra do dispositivo.',
+      'Pulso · Notificações Ativadas',
+      'Seus lembretes ativos serão enviados diretamente na barra de notificações do celular.',
       'pulso-welcome'
     );
     render();
-    toast(sub ? 'Web Push (VAPID) conectado e salvo no Supabase' : 'Notificações ativadas');
+    toast('Notificações ativadas com sucesso');
   } else {
     save();
     render();
@@ -1216,7 +1215,7 @@ function renderAdminUsers() {
           <input name="senha" type="password" minlength="6" required placeholder="Defina a senha" />
         </label>
         <label class="field">
-          <span>Função (Role RBAC) *</span>
+          <span>Função da conta *</span>
           <select name="role" required>
             <option value="user" selected>Aluno / Usuário (user)</option>
             <option value="trainer">Personal Trainer (trainer)</option>
@@ -1233,7 +1232,7 @@ function renderAdminUsers() {
   <div class="card">
     <div class="card-head">
       <div>
-        <h2>${ICON.users} Contas Registradas & Controle de Funções (RBAC)</h2>
+        <h2>${ICON.users} Contas Registradas e Funções</h2>
         <p class="sub">Altere a função (<code>admin</code>, <code>trainer</code>, <code>user</code>) de qualquer conta existente ou vincule alunos a um Personal Trainer.</p>
       </div>
       <button class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar lista</span></button>
@@ -1244,8 +1243,8 @@ function renderAdminUsers() {
           <tr>
             <th>Nome</th>
             <th>Gmail</th>
-            <th>Função (Role)</th>
-            <th>Trainer Vinculado</th>
+            <th>Função</th>
+            <th>Personal Vinculado</th>
             <th>Peso / Meta Água</th>
             <th>Pontuação</th>
           </tr>
@@ -1264,7 +1263,7 @@ function renderAdminUsers() {
               </td>
               <td>
                 <select data-action="assign-user-trainer" data-user-id="${esc(u.id)}" data-user-email="${esc(u.email)}" style="width:170px;padding:6px 8px;font-size:.8rem">
-                  <option value="">— Sem trainer —</option>
+                  <option value="">— Sem personal —</option>
                   ${trainers.map(t => `<option value="${esc(t.id)}" ${u.trainer_id === t.id ? 'selected' : ''}>${esc(t.nome || t.email)}</option>`).join('')}
                 </select>
               </td>
@@ -1282,8 +1281,8 @@ function renderAdminCatalog() {
   return `
   <div class="grid-2">
     <div class="card">
-      <h2>${ICON.plus} Cadastrar Exercício no Catálogo Base (IA)</h2>
-      <p class="sub">Estes exercícios ficam salvos na tabela <code>public.exercises_catalog</code> para a IA montar treinos personalizados.</p>
+      <h2>${ICON.plus} Cadastrar Exercício no Catálogo Base</h2>
+      <p class="sub">Estes exercícios ficam disponíveis no catálogo para montar treinos personalizados.</p>
       <form class="form" data-form="admin-catalog">
         <label class="field">
           <span>Nome do exercício *</span>
@@ -1316,16 +1315,16 @@ function renderAdminCatalog() {
           </label>
         </div>
         <label class="field">
-          <span>Instruções biomecânicas para a IA (opcional)</span>
+          <span>Instruções biomecânicas (opcional)</span>
           <input name="instrucoes" placeholder="Ex.: Manter escápulas retraídas e controlar a descida." />
         </label>
-        <button type="submit" class="btn primary">${ICON.plus}<span>Salvar no Catálogo (exercises_catalog)</span></button>
+        <button type="submit" class="btn primary">${ICON.plus}<span>Salvar no Catálogo</span></button>
       </form>
     </div>
 
     <div class="card">
       <h2>Exercícios Cadastrados (${catalogExercises.length})</h2>
-      <p class="sub">Disponíveis para a geração de treinos por IA e fichas manuais.</p>
+      <p class="sub">Disponíveis para a geração automática de treinos e fichas manuais.</p>
       <ul class="list" style="max-height:420px;overflow-y:auto">
         ${catalogExercises.length ? catalogExercises.map(ex => `
           <li class="item">
@@ -1333,7 +1332,7 @@ function renderAdminCatalog() {
               <div class="t">${esc(ex.nome)}</div>
               <div class="m"><b class="c-lime">${esc(ex.grupo_muscular)}</b> · ${esc(ex.equipamento || 'Livre')} · ${esc(ex.nivel || 'intermediario')} ${ex.media_url ? `· <a href="${esc(ex.media_url)}" target="_blank" rel="noopener" class="c-water">Ver mídia</a>` : ''}</div>
             </div>
-            <span class="role-chip user">IA Ativo</span>
+            <span class="role-chip user">Ativo</span>
             ${del('del-catalog-exercise', ex.id)}
           </li>
         `).join('') : '<p class="empty">Nenhum exercício no catálogo.</p>'}
@@ -1346,12 +1345,12 @@ function renderAdminAi() {
   return `
   <div class="grid-2">
     <div class="card">
-      <h2>${ICON.sparkle} Configurações do Motor de Geração de Treinos por IA</h2>
-      <p class="sub">Parâmetros persistidos na tabela <code>public.ai_settings</code> que controlam como a IA consulta a <code>exercises_catalog</code>.</p>
+      <h2>${ICON.sparkle} Configurações do Motor de Geração de Treinos</h2>
+      <p class="sub">Parâmetros que controlam como o gerador automático monta as fichas a partir do catálogo.</p>
       <form class="form" data-form="admin-ai-settings">
         <div class="row-2">
           <label class="field">
-            <span>Modelo LLM</span>
+            <span>Modelo</span>
             <select name="modelo">
               ${['gemini-2.5-flash', 'gemini-2.5-pro', 'gpt-4o-mini', 'claude-3-5-sonnet'].map(m => `<option value="${m}" ${aiSettings.modelo === m ? 'selected' : ''}>${m}</option>`).join('')}
             </select>
@@ -1366,16 +1365,16 @@ function renderAdminAi() {
           <input name="temperatura" type="number" step="0.05" min="0" max="1" value="${aiSettings.temperatura ?? 0.4}" required />
         </label>
         <label class="field">
-          <span>System Prompt da IA</span>
+          <span>Instruções do gerador</span>
           <textarea name="prompt_sistema" rows="4" required>${esc(aiSettings.prompt_sistema)}</textarea>
         </label>
-        <button type="submit" class="btn primary">${ICON.check}<span>Salvar configurações da IA</span></button>
+        <button type="submit" class="btn primary">${ICON.check}<span>Salvar configurações</span></button>
       </form>
     </div>
 
     <div class="card">
-      <h2>${ICON.sparkle} Testar Geração de Ficha a partir do Catálogo IA</h2>
-      <p class="sub">Gera imediatamente uma ficha baseada no objetivo do usuário e nos exercícios ativos em <code>exercises_catalog</code>.</p>
+      <h2>${ICON.sparkle} Testar Geração de Ficha a partir do Catálogo</h2>
+      <p class="sub">Gera imediatamente uma ficha baseada no objetivo do usuário e nos exercícios ativos no catálogo.</p>
       <form class="form" data-form="generate-ai-workout">
         <label class="field">
           <span>Foco muscular desejado</span>
@@ -1386,11 +1385,11 @@ function renderAdminAi() {
             <option value="Full Body / Condicionamento">Full Body / Condicionamento</option>
           </select>
         </label>
-        <button type="submit" class="btn body">${ICON.sparkle}<span>Gerar Ficha com IA usando Catálogo Base</span></button>
+        <button type="submit" class="btn body">${ICON.sparkle}<span>Gerar Ficha usando Catálogo Base</span></button>
       </form>
       <div class="sweat-box" style="margin-top:14px">
-        <b class="c-lime">Status do Catálogo IA</b>
-        <p class="note" style="margin:4px 0 0">${catalogExercises.length} exercícios indexados e prontos para RAG / Function Calling.</p>
+        <b class="c-lime">Status do Catálogo</b>
+        <p class="note" style="margin:4px 0 0">${catalogExercises.length} exercícios disponíveis no catálogo.</p>
       </div>
     </div>
   </div>`;
@@ -1404,7 +1403,7 @@ function renderAdminSports() {
   <div class="grid-2">
     <div class="card">
       <h2>${ICON.trophy} ${editing ? 'Editar Esporte' : 'Adicionar Esporte ao Catálogo'}</h2>
-      <p class="sub">Gerencie a lista de esportes disponível para os Personal Trainers definirem nos Dados dos alunos (tabela <code>public.sports_catalog</code>). A lista é sempre ordenada alfabeticamente.</p>
+      <p class="sub">Gerencie a lista de esportes disponível para os Personal Trainers definirem nos Dados dos alunos. A lista é sempre ordenada alfabeticamente.</p>
       ${editing ? `
       <form class="form" data-form="admin-edit-sport">
         <input type="hidden" name="id" value="${esc(editing.id)}" />
@@ -1684,11 +1683,16 @@ function renderAlunos() {
     }
   }
 
-  // Visão principal de Meus Alunos: apenas 1 botão "Editar" por aluno
-  return `
+  // Visão principal de Meus Alunos: botão "Registrar Novo Aluno" que abre o formulário + 1 botão "Editar" por aluno
+  const newStudentFormCard = showNewStudentForm ? `
   <div class="card">
-    <h2>${ICON.plus} Registrar Novo Aluno</h2>
-    <p class="sub">Crie a conta do seu aluno definindo o Gmail e a senha inicial. A conta será criada automaticamente como <b>Aluno</b> e vinculada diretamente a você como Personal Trainer.</p>
+    <div class="card-head" style="margin-bottom:6px">
+      <div>
+        <h2>${ICON.plus} Registrar Novo Aluno</h2>
+        <p class="sub" style="margin-bottom:0">Crie a conta do seu aluno definindo o Gmail e a senha inicial. A conta será criada automaticamente como <b>Aluno</b> e vinculada a você.</p>
+      </div>
+      <button type="button" class="btn ghost small" data-action="toggle-new-student-form">Fechar</button>
+    </div>
     <form class="form" data-form="trainer-create-student">
       <div class="row">
         <label class="field">
@@ -1704,11 +1708,15 @@ function renderAlunos() {
           <input name="senha" type="password" minlength="6" required placeholder="Defina a senha" />
         </label>
       </div>
-      <div>
-        <button type="submit" class="btn primary">${ICON.plus}<span>Cadastrar aluno na minha carteira</span></button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="submit" class="btn primary">${ICON.plus}<span>Cadastrar aluno</span></button>
+        <button type="button" class="btn ghost" data-action="toggle-new-student-form">Cancelar</button>
       </div>
     </form>
-  </div>
+  </div>` : '';
+
+  return `
+  ${newStudentFormCard}
 
   <div class="card">
     <div class="card-head">
@@ -1716,7 +1724,10 @@ function renderAlunos() {
         <h2>${ICON.users} Meus Alunos (${myStudents.length})</h2>
         <p class="sub">Clique em <b>Editar</b> para gerenciar Dados, Medidas e Treinos de cada aluno.</p>
       </div>
-      <button class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn primary small" data-action="toggle-new-student-form">${ICON.plus}<span>${showNewStudentForm ? 'Fechar formulário' : 'Registrar Novo Aluno'}</span></button>
+        <button type="button" class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>
+      </div>
     </div>
 
     ${myStudents.length ? `
@@ -1733,8 +1744,7 @@ function renderAlunos() {
             <button type="button" class="btn primary small" data-action="open-student-editor" data-id="${esc(st.id)}">Editar</button>
           </div>`;
         }).join('')}
-      </div>
-    ` : '<p class="empty">Você ainda não cadastrou nenhum aluno. Utilize o formulário acima para registrar seu primeiro aluno.</p>'}
+      </div>` : '<p class="empty">Você ainda não cadastrou nenhum aluno. Clique em "Registrar Novo Aluno" para cadastrar o primeiro.</p>'}
   </div>`;
 }
 
@@ -1903,7 +1913,7 @@ function renderExecutionView() {
 
       <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px">
         <button type="button" class="btn ghost" data-action="cancel-execution">Cancelar</button>
-        <button type="submit" class="btn primary" id="finish-exec-btn">${ICON.check}<span>Finalizar e salvar no Supabase</span></button>
+        <button type="submit" class="btn primary" id="finish-exec-btn">${ICON.check}<span>Finalizar e salvar treino</span></button>
       </div>
     </form>
   </div>`;
@@ -2178,8 +2188,10 @@ function renderConfiguracoes() {
   const workoutTime = notif.workoutTime || '18:00';
 
   // Lista principal de opções de Configurações
+  const isRealAdmin = S.profile.role === 'admin';
   if (!settingsTab) {
     const activeRemindersCount = [waterOn, mealOn, workoutOn].filter(Boolean).length;
+    const currViewLabel = adminPreviewRole === 'trainer' ? 'Personal Trainer' : 'Aluno';
     return `
     <div class="settings-list">
       <button type="button" class="settings-item" data-action="set-settings-tab" data-id="lembretes">
@@ -2203,21 +2215,58 @@ function renderConfiguracoes() {
         </div>
         <span class="settings-chevron">›</span>
       </button>
+
+      ${isRealAdmin ? `
+      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="admin">
+        <div class="settings-item-left">
+          <div class="settings-item-icon">${ICON.shield}</div>
+          <div>
+            <div class="settings-item-title">Modo de Visualização & Administração</div>
+            <div class="settings-item-sub">Visão atual: ${currViewLabel} · Alternar entre Aluno, Personal e Painel Administrativo</div>
+          </div>
+        </div>
+        <span class="settings-chevron">›</span>
+      </button>` : ''}
     </div>`;
   }
 
+  const sectionTitleMap = {
+    lembretes: 'Configurações · Lembretes',
+    conta: 'Configurações · Conta',
+    admin: 'Configurações · Administração',
+  };
   const backBar = `
   <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
     <button type="button" class="btn ghost small" data-action="set-settings-tab" data-id="menu">← Voltar para Configurações</button>
-    <span class="note" style="margin:0">${settingsTab === 'lembretes' ? 'Configurações · Lembretes' : 'Configurações · Conta'}</span>
+    <span class="note" style="margin:0">${sectionTitleMap[settingsTab] || 'Configurações'}</span>
   </div>`;
+
+  if (settingsTab === 'admin' && isRealAdmin) {
+    return `
+    ${backBar}
+    <div class="card">
+      <h2>${ICON.shield} Alternar Interface (Administrador)</h2>
+      <p class="sub">Escolha qual ponto de vista deseja avaliar no aplicativo ou retorne ao Painel Administrativo. Visão atual: <b>${adminPreviewRole === 'trainer' ? 'Personal Trainer' : 'Aluno'}</b>.</p>
+      <div style="display:grid;gap:10px">
+        <button type="button" class="btn ${adminPreviewRole === 'user' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="user">
+          ${ICON.user}<span>Ver como Aluno</span>
+        </button>
+        <button type="button" class="btn ${adminPreviewRole === 'trainer' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="trainer">
+          ${ICON.users}<span>Ver como Personal</span>
+        </button>
+        <button type="button" class="btn body" data-action="switch-to-admin-view">
+          ${ICON.shield}<span>Voltar ao Painel Administrativo</span>
+        </button>
+      </div>
+    </div>`;
+  }
 
   const lembretesView = `
   ${backBar}
   <div class="card">
     <div class="card-head">
       <div>
-        <h2>${ICON.bell} Notificações no Celular (Web Push)</h2>
+        <h2>${ICON.bell} Notificações no Celular</h2>
         <p class="sub" style="margin-bottom:0">Habilite ou desabilite cada lembrete abaixo individualmente. Os alertas chegam diretamente na barra de notificações do seu celular.</p>
       </div>
       <button class="btn ${notifPerm === 'granted' ? 'ghost' : 'primary'} small" data-action="enable-notifications">
@@ -2426,7 +2475,7 @@ function renderMedidas() {
           <option value="manter" ${p.objetivo === 'manter' ? 'selected' : ''}>Manter o peso</option>
           <option value="ganhar" ${p.objetivo === 'ganhar' ? 'selected' : ''}>Ganhar massa</option>
         </select></label>
-        <button class="btn body" id="profile-save">Salvar perfil no Supabase</button>
+        <button class="btn body" id="profile-save">Salvar perfil</button>
       </form>
     </div>` : `
     <div class="card">
@@ -2469,7 +2518,7 @@ function renderMedidas() {
   ${canEditMeasures ? `
   <div class="grid-2">
     <div class="card">
-      <h2>Registrar medidas (<code>body_measurements</code>)</h2><p class="sub">Meça sempre no mesmo horário, de preferência em jejum.</p>
+      <h2>Registrar medidas</h2><p class="sub">Meça sempre no mesmo horário, de preferência em jejum.</p>
       <form class="form" data-form="measure" id="measure-form">
         <label class="field"><span>Data</span><input name="data" id="ms-data" type="date" value="${dkey()}" max="${dkey()}" required /></label>
         <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" id="ms-${f}" type="number" step="0.1" min="0" max="400" ${f === 'peso' ? `value="${p.peso}"` : ''} /></label>`).join('')}</div>
@@ -2619,22 +2668,6 @@ function render(animate = false) {
   // Aba Meus Alunos aparece para Personal ('trainer') ou Admin simulando Personal
   const navAlunos = $('#nav-alunos');
   if (navAlunos) navAlunos.style.display = effRole === 'trainer' ? '' : 'none';
-
-  // Controles de visualização exclusivos para o Administrador real
-  const isRealAdmin = realRole === 'admin';
-  const adminBackWrap = $('#admin-back-btn-wrap');
-  const topbarAdminControls = $('#topbar-admin-controls');
-  if (adminBackWrap) adminBackWrap.style.display = isRealAdmin ? 'grid' : 'none';
-  if (topbarAdminControls) topbarAdminControls.style.display = isRealAdmin ? 'flex' : 'none';
-
-  if (isRealAdmin) {
-    const nextLabel = adminPreviewRole === 'trainer' ? 'Ver como Aluno' : 'Ver como Personal';
-    const currLabel = adminPreviewRole === 'trainer' ? 'Visão: Personal' : 'Visão: Aluno';
-    const topToggle = $('#topbar-toggle-preview-btn');
-    const sideToggleLbl = $('#sidebar-toggle-preview-label');
-    if (topToggle) topToggle.textContent = `${currLabel} · ${nextLabel}`;
-    if (sideToggleLbl) sideToggleLbl.textContent = nextLabel;
-  }
 
   // Topo esquerdo: Foto de perfil (espaço reservado) + Nome do Usuário acima do dia de hoje e título da aba
   const topProfile = $('#topbar-profile');
@@ -2832,7 +2865,11 @@ const ACTIONS = {
     render(true);
   },
   'set-settings-tab': id => {
-    settingsTab = (id === 'lembretes' || id === 'conta') ? id : null;
+    settingsTab = ['lembretes', 'conta', 'admin'].includes(id) ? id : null;
+    render();
+  },
+  'toggle-new-student-form': () => {
+    showNewStudentForm = !showNewStudentForm;
     render();
   },
   'set-nutri-tab': id => {
@@ -2937,7 +2974,7 @@ const ACTIONS = {
       if (data?.length) saveLocalCatalog(data);
     }
     render();
-    toast('Dados sincronizados com o Supabase');
+    toast('Dados atualizados');
   },
   'del-catalog-exercise': async id => {
     if (sb) {
@@ -3241,6 +3278,7 @@ const FORMS = {
         trainerId: currentUserId,
       });
       f.reset();
+      showNewStudentForm = false;
       render();
       toast(`Aluno ${nome} registrado e vinculado a você`);
     } catch (err) {
@@ -3357,7 +3395,7 @@ const FORMS = {
     S.lastWorkoutAt = Date.now();
     activeExecution = null;
     const gained = score().total - before;
-    commit(gained > 0 ? `Treino finalizado · +${gained} pontos` : 'Treino salvo no Supabase');
+    commit(gained > 0 ? `Treino finalizado · +${gained} pontos` : 'Treino salvo com sucesso');
   },
 
   'notif-water': f => {
@@ -3449,7 +3487,7 @@ const FORMS = {
       objetivo: f.objetivo.value,
       configurado: true,
     });
-    commit('Perfil salvo no Supabase · metas atualizadas');
+    commit('Perfil salvo · metas atualizadas');
   },
 
   measure: async f => {
@@ -3478,7 +3516,7 @@ const FORMS = {
     S.measures.push(m);
     const latest = [...S.measures].filter(x => x.peso).sort((a, b) => b.data.localeCompare(a.data))[0];
     if (latest) S.profile.peso = latest.peso;
-    commit('Medidas salvas em body_measurements');
+    commit('Medidas salvas com sucesso');
   },
 
   'admin-add-sport': async f => {
@@ -3845,6 +3883,47 @@ document.addEventListener('input', e => {
     activeExecution.tipo = $('#exec-tipo')?.value || 'musculacao';
   }
 });
+
+// Gesto de arrastar o dedo (swipe horizontal) entre as abas de Nutrição: Resumo <-> Hidratação <-> Alimentação
+const NUTRI_TABS_ORDER = ['resumo', 'agua', 'calorias'];
+let nutriTouchStartX = 0;
+let nutriTouchStartY = 0;
+let nutriTouchActive = false;
+
+document.addEventListener('touchstart', e => {
+  if (currentArea !== 'app' || route !== 'nutricao' || e.touches.length !== 1) {
+    nutriTouchActive = false;
+    return;
+  }
+  const target = e.target;
+  if (!target.closest('#screen-nutricao') || target.closest('input, select, textarea, .table-wrap')) {
+    nutriTouchActive = false;
+    return;
+  }
+  nutriTouchStartX = e.touches[0].clientX;
+  nutriTouchStartY = e.touches[0].clientY;
+  nutriTouchActive = true;
+}, { passive: true });
+
+document.addEventListener('touchend', e => {
+  if (!nutriTouchActive || currentArea !== 'app' || route !== 'nutricao' || !e.changedTouches.length) {
+    nutriTouchActive = false;
+    return;
+  }
+  nutriTouchActive = false;
+  const dx = e.changedTouches[0].clientX - nutriTouchStartX;
+  const dy = e.changedTouches[0].clientY - nutriTouchStartY;
+  if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+
+  const idx = NUTRI_TABS_ORDER.indexOf(nutriTab);
+  const currentIdx = idx === -1 ? 0 : idx;
+  const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
+  if (nextIdx >= 0 && nextIdx < NUTRI_TABS_ORDER.length) {
+    nutriTab = NUTRI_TABS_ORDER[nextIdx];
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}, { passive: true });
 
 window.addEventListener('hashchange', go);
 

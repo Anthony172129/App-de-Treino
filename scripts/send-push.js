@@ -119,8 +119,8 @@ async function run() {
 
     if (FORCE_TEST) {
       messagesToSend.push({
-        title: `Teste Web Push (Supabase) · Olá, ${nome}`,
-        body: `Suas notificações reais de Água (${drankMl}/${waterGoal} ml), Alimentação (${eatenKcal}/${kcalGoal} kcal) e Treino estão funcionando.`,
+        title: `Teste de Notificação · Olá, ${nome}`,
+        body: `Suas notificações de Água (${drankMl}/${waterGoal} ml), Alimentação (${eatenKcal}/${kcalGoal} kcal) e Treino estão funcionando.`,
         tag: 'pulso-test',
         url: './index.html#/app/inicio',
       });
