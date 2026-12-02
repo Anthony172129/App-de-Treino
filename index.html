@@ -155,19 +155,24 @@
     <div id="student-measures-content"></div>
   </dialog>
 
-  <!-- Diálogo para Criar/Editar Ficha de Treino -->
-  <dialog id="workout-dialog" class="dialog">
+  <!-- Diálogo para Criar/Editar Ficha de Treino (mesmo padrão dos Protocolos: Grupo Muscular -> Exercício do banco) -->
+  <dialog id="workout-dialog" class="dialog" style="width:min(660px,calc(100vw - 20px))">
     <form id="workout-form" method="dialog" data-form="workout">
       <h2 id="workout-dialog-title">Novo treino</h2>
-      <p class="sub" style="margin-bottom:8px">Defina os exercícios (você pode escolher do Catálogo IA), a quantidade de séries e a meta de repetições.</p>
+      <p class="sub" style="margin-bottom:4px">Escolha um Protocolo pronto abaixo ou selecione o grupo muscular de cada item para escolher exercícios do banco de dados.</p>
       <input type="hidden" name="wid" />
       <input type="hidden" name="target_user_id" />
-      <label class="field"><span>Nome do treino</span><input name="nome" id="wf-nome" required placeholder="Ex.: Treino A" /></label>
+      <label class="field" id="wf-protocol-wrap" style="display:none">
+        <span>Protocolos (preencher rápido com um protocolo salvo)</span>
+        <select id="wf-protocol-select">
+          <option value="">— Opcional: escolher um protocolo pronto —</option>
+        </select>
+      </label>
+      <label class="field"><span>Nome do treino *</span><input name="nome" id="wf-nome" required placeholder="Ex.: Treino A" /></label>
       <label class="field"><span>Foco / Grupo muscular</span><input name="foco" id="wf-foco" placeholder="Ex.: Peito e tríceps" /></label>
       <datalist id="catalog-exercises-list"></datalist>
-      <div class="ex-head"><span>Exercício</span><span>Qtd. Séries</span><span>Meta Reps</span><span></span></div>
       <div id="ex-rows" class="ex-rows"></div>
-      <button type="button" class="btn ghost small" id="add-ex-row" data-action="add-ex-row">+ Adicionar exercício</button>
+      <button type="button" class="btn ghost small" id="add-ex-row" data-action="add-ex-row">+ Adicionar exercício do banco</button>
       <div class="dialog-actions">
         <button type="button" class="btn ghost" id="workout-cancel" data-action="close-dialog">Cancelar</button>
         <button type="submit" class="btn primary" id="workout-save">Salvar treino</button>
@@ -176,12 +181,18 @@
   </dialog>
 
   <!-- Diálogo para Criar/Editar Treino Esportivo (separado por esporte) -->
-  <dialog id="sport-workout-dialog" class="dialog">
+  <dialog id="sport-workout-dialog" class="dialog" style="width:min(620px,calc(100vw - 20px))">
     <form id="sport-workout-form" method="dialog" data-form="sport-workout">
       <h2 id="sport-workout-dialog-title">Novo treino esportivo</h2>
-      <p class="sub" style="margin-bottom:8px">Selecione o esporte e defina os fundamentos, drills ou atividades do treino esportivo.</p>
+      <p class="sub" style="margin-bottom:6px">Escolha um Protocolo esportivo ou selecione o esporte e defina os fundamentos/atividades.</p>
       <input type="hidden" name="swid" />
       <input type="hidden" name="target_user_id" />
+      <label class="field" id="swf-protocol-wrap" style="display:none">
+        <span>Protocolos Esportivos (preencher rápido)</span>
+        <select id="swf-protocol-select">
+          <option value="">— Opcional: escolher um protocolo esportivo —</option>
+        </select>
+      </label>
       <label class="field">
         <span>Esporte *</span>
         <select name="esporte" id="swf-esporte" required></select>
