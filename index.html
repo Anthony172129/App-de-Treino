@@ -102,7 +102,10 @@
         <svg viewBox="0 0 24 24"><path d="M3 7h18v10H3zm3 0v4m3-4v2m3-2v4m3-4v2m3-2v4" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Medidas</span>
         <span class="nav-dot" id="dot-medidas" style="display:none" title="Medidas em branco"></span>
       </a>
-      <!-- Aba exclusiva para Personal Trainer ('trainer') e Admin visualizando como Personal -->
+      <!-- Abas exclusivas para Personal Trainer ('trainer') e Admin visualizando como Personal -->
+      <a href="#/app/protocolos" class="nav-link app-nav-link" id="nav-protocolos" data-route="protocolos" style="display:none">
+        <svg viewBox="0 0 24 24"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg><span>Protocolos</span>
+      </a>
       <a href="#/app/alunos" class="nav-link app-nav-link" id="nav-alunos" data-route="alunos" style="display:none">
         <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg><span>Meus Alunos</span>
       </a>
@@ -132,6 +135,7 @@
       <section class="screen" id="screen-treinos" data-screen="treinos"></section>
       <section class="screen" id="screen-nutricao" data-screen="nutricao"></section>
       <section class="screen" id="screen-medidas" data-screen="medidas"></section>
+      <section class="screen" id="screen-protocolos" data-screen="protocolos"></section>
       <section class="screen" id="screen-alunos" data-screen="alunos"></section>
       <section class="screen" id="screen-configuracoes" data-screen="configuracoes"></section>
     </main>
@@ -239,6 +243,63 @@
       <div class="dialog-actions">
         <button type="button" class="btn ghost" data-action="close-class-exercise-dialog">Cancelar</button>
         <button type="submit" class="btn primary">Salvar exercício</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Diálogo para Criar/Editar Protocolo de Treino (Personal Trainer) -->
+  <dialog id="protocol-dialog" class="dialog">
+    <form id="protocol-form" method="dialog" data-form="protocol">
+      <h2 id="protocol-dialog-title">Novo protocolo de treino</h2>
+      <input type="hidden" name="pid" />
+      <label class="field"><span>Nome do protocolo *</span><input name="nome" required placeholder="Ex.: Hipertrofia A — Peito e Tríceps" /></label>
+      <label class="field"><span>Foco / Categoria</span><input name="foco" placeholder="Ex.: Hipertrofia, Emagrecimento, Iniciante" /></label>
+      <label class="field"><span>Descrição / Observações (opcional)</span><input name="descricao" placeholder="Ex.: Descanso de 60s entre séries" /></label>
+      <div class="ex-head"><span>Exercício</span><span>Séries</span><span>Meta reps</span><span></span></div>
+      <div id="proto-rows" class="ex-rows"></div>
+      <button type="button" class="btn ghost small" data-action="add-proto-row">+ Adicionar exercício</button>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-action="close-protocol-dialog">Cancelar</button>
+        <button type="submit" class="btn primary">Salvar protocolo</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Diálogo de Geração de Treino com IA (Personal -> Próprio ou Aluno, com Canal de Prompt) -->
+  <dialog id="ai-workout-dialog" class="dialog" style="width:min(540px,calc(100vw - 20px))">
+    <form id="ai-workout-form" method="dialog" data-form="trainer-generate-ai">
+      <h2 id="ai-workout-dialog-title">Gerar Treino com IA</h2>
+      <p class="sub" id="ai-workout-dialog-sub" style="margin-bottom:6px">Defina o foco e personalize suas instruções de geração de treino.</p>
+      <input type="hidden" name="target_user_id" />
+      <input type="hidden" name="target_student_name" />
+      <div class="row-2">
+        <label class="field">
+          <span>Foco / Divisão *</span>
+          <select name="foco" id="aiw-foco" required>
+            <option value="Peito e Tríceps">Peito e Tríceps</option>
+            <option value="Costas e Bíceps">Costas e Bíceps</option>
+            <option value="Pernas Completo">Pernas Completo</option>
+            <option value="Ombros e Abdômen">Ombros e Abdômen</option>
+            <option value="Superiores (Upper)">Superiores (Upper)</option>
+            <option value="Inferiores (Lower)">Inferiores (Lower)</option>
+            <option value="Full Body (Corpo Todo)">Full Body (Corpo Todo)</option>
+            <option value="Empurrar (Push)">Empurrar (Push)</option>
+            <option value="Puxar (Pull)">Puxar (Pull)</option>
+            <option value="Condicionamento e Core">Condicionamento e Core</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Qtd. de exercícios</span>
+          <input name="qtd" id="aiw-qtd" type="number" min="3" max="12" value="5" required />
+        </label>
+      </div>
+      <label class="field">
+        <span>Canal de Prompt (suas diretrizes de prescrição)</span>
+        <textarea name="prompt" id="aiw-prompt" rows="4" placeholder="Ex.: Priorize exercícios compostos no início, volume moderado (3-4 séries), adapte repetições para hipertrofia e evite sobrecarga lombar..."></textarea>
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-action="close-ai-workout-dialog">Cancelar</button>
+        <button type="submit" class="btn primary">Gerar treino agora</button>
       </div>
     </form>
   </dialog>

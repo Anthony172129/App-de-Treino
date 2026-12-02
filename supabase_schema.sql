@@ -887,5 +887,37 @@ create index if not exists idx_profiles_any_push_enabled
   where push_subscription is not null
     and (water_reminder_enabled = true or meal_reminder_enabled = true or workout_reminder_enabled = true);
 
+-- =========================================================================
+-- ATUALIZAÇÃO: Canal de Prompt IA do Personal + Protocolos de Treino Prontos
+-- =========================================================================
+alter table public.profiles
+  add column if not exists trainer_ai_prompt text not null default '';
+
+create table if not exists public.workout_protocols (
+  id uuid primary key default gen_random_uuid(),
+  trainer_id uuid not null references public.profiles(id) on delete cascade,
+  nome text not null,
+  foco text not null default '',
+  descricao text not null default '',
+  exercicios jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_workout_protocols_trainer on public.workout_protocols (trainer_id, created_at desc);
+
+alter table public.workout_protocols enable row level security;
+
+drop policy if exists "workout_protocols_policy" on public.workout_protocols;
+create policy "workout_protocols_policy" on public.workout_protocols
+for all to authenticated
+using (
+  trainer_id = auth.uid()
+  or public.is_admin()
+)
+with check (
+  trainer_id = auth.uid()
+  or public.is_admin()
+);
+
 
 

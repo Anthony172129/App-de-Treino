@@ -716,23 +716,32 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
   align-content: start;
 }
 
-/* ---------- Transição suave por arraste horizontal (Nutrição) ---------- */
-.nutri-swipe-viewport {
+/* ---------- Transição suave por arraste horizontal (Padrão Global de Top Tabs) ---------- */
+.nutri-swipe-viewport, .swipe-viewport {
   width: 100%;
   overflow: hidden;
   touch-action: pan-y;
 }
-.nutri-swipe-track {
+.nutri-swipe-track, .swipe-track {
   display: flex;
-  width: 300%;
   will-change: transform;
   transition: transform .36s cubic-bezier(.22, 1, .36, 1);
+}
+.nutri-swipe-track {
+  width: 300%;
 }
 .nutri-swipe-pane {
   width: 33.333333%;
   flex: none;
   display: grid;
   gap: 20px;
+  align-content: start;
+  min-width: 0;
+}
+.swipe-pane {
+  flex: none;
+  display: grid;
+  gap: 16px;
   align-content: start;
   min-width: 0;
 }
