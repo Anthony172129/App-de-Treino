@@ -873,5 +873,19 @@ alter table public.profiles
   add column if not exists sleep_start time not null default '22:00:00',
   add column if not exists sleep_end time not null default '07:00:00';
 
+-- Despertadores em segundo plano: Alimentação (horários fixos) e Treino (horário fixo)
+alter table public.profiles
+  add column if not exists meal_reminder_enabled boolean not null default false,
+  add column if not exists meal_reminder_times jsonb not null default '["08:00","12:00","16:00","20:00"]'::jsonb,
+  add column if not exists last_meal_alarm_key text not null default '',
+  add column if not exists workout_reminder_enabled boolean not null default false,
+  add column if not exists workout_reminder_time time not null default '18:00:00',
+  add column if not exists last_workout_alarm_key text not null default '';
+
+create index if not exists idx_profiles_any_push_enabled
+  on public.profiles (id)
+  where push_subscription is not null
+    and (water_reminder_enabled = true or meal_reminder_enabled = true or workout_reminder_enabled = true);
+
 
 

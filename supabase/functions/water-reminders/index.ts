@@ -1,7 +1,9 @@
-// Supabase Edge Function: water-reminders
+// Supabase Edge Function: water-reminders (Lembretes em segundo plano: Hidratação, Alimentação e Treino)
 // Deploy: supabase functions deploy water-reminders --no-verify-jwt
 // Protegida por header `Authorization: Bearer <CRON_SECRET>`
-// Respeita automaticamente a Janela de Silêncio / Horário de Sono (sleep_start -> sleep_end, padrão 22:00 às 07:00)
+// - Hidratação: timer por intervalo + Janela de Silêncio (sleep_start -> sleep_end, padrão 22:00 às 07:00)
+// - Alimentação: despertador nos horários fixos cadastrados em `meal_reminder_times`
+// - Treino: despertador no horário fixo `workout_reminder_time` nos dias de treino
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
@@ -9,8 +11,9 @@ import webpush from 'npm:web-push@3.6.7';
 const DEFAULT_TIMEZONE = 'America/Sao_Paulo';
 const DEFAULT_SLEEP_START = '22:00:00';
 const DEFAULT_SLEEP_END = '07:00:00';
+const DEFAULT_ICON = 'https://cdn-icons-png.flaticon.com/512/2964/2964514.png';
 
-const MOTIVATIONAL_MESSAGES = [
+const MOTIVATIONAL_WATER_MESSAGES = [
   'Hora de beber água! Um copo agora mantém sua energia e foco lá em cima.',
   'Pausa rápida para se hidratar. Seu corpo e seus treinos agradecem!',
   'Beba 250 ml de água agora e fique cada vez mais perto da sua meta diária.',
@@ -21,7 +24,7 @@ function parseTimeToMinutes(timeStr: string | null | undefined, fallbackH: numbe
   const parts = String(timeStr || '').trim().split(':').map(Number);
   const h = Number.isFinite(parts[0]) && parts[0] >= 0 && parts[0] <= 23 ? parts[0] : fallbackH;
   const m = Number.isFinite(parts[1]) && parts[1] >= 0 && parts[1] <= 59 ? parts[1] : fallbackM;
-  return { h, m, total: h * 60 + m };
+  return { h, m, total: h * 60 + m, hhmm: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}` };
 }
 
 function getZonedParts(date: Date, timeZone = DEFAULT_TIMEZONE) {
@@ -36,14 +39,15 @@ function getZonedParts(date: Date, timeZone = DEFAULT_TIMEZONE) {
     hourCycle: 'h23',
   }).formatToParts(date);
   const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
-  return {
-    year: Number(map.year),
-    month: Number(map.month),
-    day: Number(map.day),
-    hour: Number(map.hour),
-    minute: Number(map.minute),
-    second: Number(map.second),
-  };
+  const year = Number(map.year);
+  const month = Number(map.month);
+  const day = Number(map.day);
+  const hour = Number(map.hour);
+  const minute = Number(map.minute);
+  const second = Number(map.second);
+  const dkey = `${map.year}-${map.month}-${map.day}`;
+  const dayOfWeek = new Date(Date.UTC(year, month - 1, day, 12, 0, 0)).getUTCDay();
+  return { year, month, day, hour, minute, second, dkey, dayOfWeek, totalMin: hour * 60 + minute };
 }
 
 function zonedDateTimeToUtc(year: number, month: number, day: number, hour: number, minute: number, timeZone = DEFAULT_TIMEZONE): Date {
@@ -56,7 +60,6 @@ function zonedDateTimeToUtc(year: number, month: number, day: number, hour: numb
 function isMinutesInSleepWindow(localMin: number, startMin: number, endMin: number): boolean {
   if (startMin === endMin) return false;
   if (startMin > endMin) {
-    // Cruza a meia-noite (ex.: 22:00 às 07:00)
     return localMin >= startMin || localMin < endMin;
   }
   return localMin >= startMin && localMin < endMin;
@@ -76,16 +79,15 @@ function calculateNextWaterReminder(
   const start = parseTimeToMinutes(sleepStart, 22, 0);
   const end = parseTimeToMinutes(sleepEnd, 7, 0);
   const zp = getZonedParts(next, timeZone);
-  const localMin = zp.hour * 60 + zp.minute;
 
-  if (!isMinutesInSleepWindow(localMin, start.total, end.total)) {
+  if (!isMinutesInSleepWindow(zp.totalMin, start.total, end.total)) {
     return next;
   }
 
   let targetYear = zp.year;
   let targetMonth = zp.month;
   let targetDay = zp.day;
-  if (start.total > end.total && localMin >= start.total) {
+  if (start.total > end.total && zp.totalMin >= start.total) {
     const tomorrow = new Date(Date.UTC(zp.year, zp.month - 1, zp.day + 1));
     targetYear = tomorrow.getUTCFullYear();
     targetMonth = tomorrow.getUTCMonth() + 1;
@@ -135,13 +137,20 @@ Deno.serve(async (req: Request) => {
 
   const now = new Date();
   const nowIso = now.toISOString();
+  const nowZ = getZonedParts(now, DEFAULT_TIMEZONE);
 
-  const { data: dueProfiles, error } = await supabase
+  // Busca todos os perfis com inscrição push e pelo menos 1 lembrete ativo (Hidratação, Alimentação ou Treino)
+  const { data: profiles, error } = await supabase
     .from('profiles')
-    .select('id, nome, email, push_subscription, water_interval_minutes, next_water_reminder, sleep_start, sleep_end, notifications')
-    .eq('water_reminder_enabled', true)
+    .select(
+      'id, nome, email, push_subscription, training_days, ' +
+      'water_reminder_enabled, water_interval_minutes, next_water_reminder, sleep_start, sleep_end, ' +
+      'meal_reminder_enabled, meal_reminder_times, last_meal_alarm_key, ' +
+      'workout_reminder_enabled, workout_reminder_time, last_workout_alarm_key, ' +
+      'notifications'
+    )
     .not('push_subscription', 'is', null)
-    .lte('next_water_reminder', nowIso);
+    .or('water_reminder_enabled.eq.true,meal_reminder_enabled.eq.true,workout_reminder_enabled.eq.true');
 
   if (error) {
     return new Response(JSON.stringify({ error: error.message }), {
@@ -150,94 +159,158 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  let sent = 0;
+  let sentWater = 0;
+  let sentMeal = 0;
+  let sentWorkout = 0;
   let deferred = 0;
   let failed = 0;
   let cleaned = 0;
 
-  for (const profile of dueProfiles || []) {
+  for (const profile of profiles || []) {
     const sub = profile.push_subscription;
     if (!sub || !sub.endpoint) continue;
 
-    const intervalMin = Math.max(1, Number(profile.water_interval_minutes) || 30);
-    const sleepStart = profile.sleep_start || profile.notifications?.sleepStart || DEFAULT_SLEEP_START;
-    const sleepEnd = profile.sleep_end || profile.notifications?.sleepEnd || DEFAULT_SLEEP_END;
+    const firstName = (profile.nome || profile.email || 'Atleta').split(' ')[0];
+    const notif = { ...(profile.notifications || {}) };
+    const updates: Record<string, unknown> = {};
+    let subscriptionExpired = false;
 
-    // Se o horário atual estiver dentro da janela de sono, apenas reagenda para o próximo sleep_end sem acordar o usuário
-    const nowZ = getZonedParts(now, DEFAULT_TIMEZONE);
-    const startP = parseTimeToMinutes(sleepStart, 22, 0);
-    const endP = parseTimeToMinutes(sleepEnd, 7, 0);
-    if (isMinutesInSleepWindow(nowZ.hour * 60 + nowZ.minute, startP.total, endP.total)) {
-      const wakeDate = calculateNextWaterReminder(now, 0, sleepStart, sleepEnd, DEFAULT_TIMEZONE);
-      await supabase
-        .from('profiles')
-        .update({
-          next_water_reminder: wakeDate.toISOString(),
-          notifications: { ...(profile.notifications || {}), nextWaterRemindAt: wakeDate.getTime() },
-        })
-        .eq('id', profile.id);
-      deferred++;
-      continue;
+    const sendPush = async (payloadObj: Record<string, unknown>): Promise<boolean> => {
+      try {
+        await webpush.sendNotification(sub, JSON.stringify({
+          icon: DEFAULT_ICON,
+          badge: DEFAULT_ICON,
+          ...payloadObj,
+        }));
+        return true;
+      } catch (err: unknown) {
+        failed++;
+        const statusCode = (err as { statusCode?: number })?.statusCode;
+        if (statusCode === 404 || statusCode === 410) {
+          subscriptionExpired = true;
+        }
+        return false;
+      }
+    };
+
+    // -----------------------------------------------------------------------
+    // 1. HIDRATAÇÃO (Timer por intervalo + Janela de Silêncio)
+    // -----------------------------------------------------------------------
+    if (profile.water_reminder_enabled && profile.next_water_reminder) {
+      const dueMs = new Date(profile.next_water_reminder).getTime();
+      if (Number.isFinite(dueMs) && dueMs <= now.getTime()) {
+        const intervalMin = Math.max(1, Number(profile.water_interval_minutes) || 30);
+        const sleepStart = profile.sleep_start || notif.sleepStart || DEFAULT_SLEEP_START;
+        const sleepEnd = profile.sleep_end || notif.sleepEnd || DEFAULT_SLEEP_END;
+        const startP = parseTimeToMinutes(sleepStart, 22, 0);
+        const endP = parseTimeToMinutes(sleepEnd, 7, 0);
+
+        if (isMinutesInSleepWindow(nowZ.totalMin, startP.total, endP.total)) {
+          const wakeDate = calculateNextWaterReminder(now, 0, sleepStart, sleepEnd, DEFAULT_TIMEZONE);
+          updates.next_water_reminder = wakeDate.toISOString();
+          notif.nextWaterRemindAt = wakeDate.getTime();
+          deferred++;
+        } else {
+          const msgText = MOTIVATIONAL_WATER_MESSAGES[Math.floor(Math.random() * MOTIVATIONAL_WATER_MESSAGES.length)];
+          const ok = await sendPush({
+            title: `Hora de beber água, ${firstName}`,
+            body: msgText,
+            tag: 'pulso-water-reminder',
+            type: 'water',
+            url: './index.html#/app/nutricao',
+            actions: [{ action: 'open', title: 'Registrar água' }],
+          });
+          if (ok) sentWater++;
+          const nextDate = calculateNextWaterReminder(now, intervalMin, sleepStart, sleepEnd, DEFAULT_TIMEZONE);
+          updates.next_water_reminder = nextDate.toISOString();
+          notif.lastWaterRemindAt = now.getTime();
+          notif.nextWaterRemindAt = nextDate.getTime();
+        }
+      }
     }
 
-    const firstName = (profile.nome || profile.email || 'Atleta').split(' ')[0];
-    const msgText = MOTIVATIONAL_MESSAGES[Math.floor(Math.random() * MOTIVATIONAL_MESSAGES.length)];
+    // -----------------------------------------------------------------------
+    // 2. ALIMENTAÇÃO (Despertador com horários fixos em meal_reminder_times)
+    // -----------------------------------------------------------------------
+    if (!subscriptionExpired && profile.meal_reminder_enabled) {
+      const rawTimes = Array.isArray(profile.meal_reminder_times)
+        ? profile.meal_reminder_times
+        : (Array.isArray(notif.mealTimes) ? notif.mealTimes : []);
+      const lastMealKey = String(profile.last_meal_alarm_key || notif.lastMealAlarmKey || '');
 
-    const payload = JSON.stringify({
-      title: `Hora de beber água, ${firstName}`,
-      body: msgText,
-      tag: 'pulso-water-reminder',
-      type: 'water',
-      url: './index.html#/app/nutricao',
-      icon: 'https://cdn-icons-png.flaticon.com/512/2964/2964514.png',
-      badge: 'https://cdn-icons-png.flaticon.com/512/2964/2964514.png',
-      actions: [{ action: 'open', title: 'Registrar água' }],
-    });
+      for (const rawT of rawTimes) {
+        if (typeof rawT !== 'string' || !/^\d{2}:\d{2}/.test(rawT.trim())) continue;
+        const t = parseTimeToMinutes(rawT, -1, -1);
+        const alarmKey = `${nowZ.dkey}-${t.hhmm}`;
+        // Dispara se estiver na janela [horário exato, horário + 5 min) e ainda não tocou hoje neste horário
+        if (nowZ.totalMin >= t.total && nowZ.totalMin < t.total + 5 && lastMealKey !== alarmKey) {
+          const ok = await sendPush({
+            title: `Hora de se alimentar (${t.hhmm}), ${firstName}`,
+            body: 'Seu despertador de refeição tocou! Registre o que comeu para manter sua meta calórica em dia.',
+            tag: `pulso-meal-alarm-${t.hhmm}`,
+            type: 'meal',
+            url: './index.html#/app/nutricao',
+            actions: [{ action: 'open', title: 'Registrar refeição' }],
+          });
+          if (ok) sentMeal++;
+          updates.last_meal_alarm_key = alarmKey;
+          notif.lastMealAlarmKey = alarmKey;
+          break;
+        }
+      }
+    }
 
-    try {
-      await webpush.sendNotification(sub, payload);
-      sent++;
+    // -----------------------------------------------------------------------
+    // 3. TREINO (Despertador com horário fixo em workout_reminder_time)
+    // -----------------------------------------------------------------------
+    if (!subscriptionExpired && profile.workout_reminder_enabled) {
+      const trainingDays = Array.isArray(profile.training_days) && profile.training_days.length
+        ? profile.training_days.map(Number)
+        : [1, 2, 3, 4, 5, 6];
+      const isTrainDay = trainingDays.includes(nowZ.dayOfWeek);
+      const rawWorkoutTime = profile.workout_reminder_time || notif.workoutTime || '18:00';
+      const wt = parseTimeToMinutes(rawWorkoutTime, 18, 0);
+      const alarmKey = `${nowZ.dkey}-${wt.hhmm}`;
+      const lastWorkoutKey = String(profile.last_workout_alarm_key || notif.lastWorkoutAlarmKey || '');
 
-      const nextDate = calculateNextWaterReminder(now, intervalMin, sleepStart, sleepEnd, DEFAULT_TIMEZONE);
+      if (isTrainDay && nowZ.totalMin >= wt.total && nowZ.totalMin < wt.total + 5 && lastWorkoutKey !== alarmKey) {
+        const ok = await sendPush({
+          title: `Hora do treino (${wt.hhmm}), ${firstName}`,
+          body: 'Seu despertador de treino tocou! Abra sua ficha e comece o treino agora.',
+          tag: 'pulso-workout-alarm',
+          type: 'workout',
+          url: './index.html#/app/treinos',
+          actions: [{ action: 'open', title: 'Abrir treino' }],
+        });
+        if (ok) sentWorkout++;
+        updates.last_workout_alarm_key = alarmKey;
+        notif.lastWorkoutAlarmKey = alarmKey;
+      }
+    }
+
+    if (subscriptionExpired) {
+      cleaned++;
       await supabase
         .from('profiles')
         .update({
-          next_water_reminder: nextDate.toISOString(),
-          notifications: {
-            ...(profile.notifications || {}),
-            lastWaterRemindAt: now.getTime(),
-            nextWaterRemindAt: nextDate.getTime(),
-          },
+          push_subscription: null,
+          water_reminder_enabled: false,
+          next_water_reminder: null,
+          meal_reminder_enabled: false,
+          workout_reminder_enabled: false,
         })
         .eq('id', profile.id);
-    } catch (err: unknown) {
-      failed++;
-      const statusCode = (err as { statusCode?: number })?.statusCode;
-      if (statusCode === 404 || statusCode === 410) {
-        cleaned++;
-        await supabase
-          .from('profiles')
-          .update({
-            push_subscription: null,
-            water_reminder_enabled: false,
-            next_water_reminder: null,
-          })
-          .eq('id', profile.id);
-      } else {
-        const retryDate = calculateNextWaterReminder(now, intervalMin, sleepStart, sleepEnd, DEFAULT_TIMEZONE);
-        await supabase
-          .from('profiles')
-          .update({ next_water_reminder: retryDate.toISOString() })
-          .eq('id', profile.id);
-      }
+    } else if (Object.keys(updates).length > 0) {
+      updates.notifications = notif;
+      await supabase.from('profiles').update(updates).eq('id', profile.id);
     }
   }
 
   return new Response(
     JSON.stringify({
       ok: true,
-      checked: (dueProfiles || []).length,
-      sent,
+      checked: (profiles || []).length,
+      sent: { water: sentWater, meal: sentMeal, workout: sentWorkout },
       deferred,
       failed,
       cleaned,

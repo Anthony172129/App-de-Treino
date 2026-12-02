@@ -708,6 +708,12 @@ async function syncProfileToSupabase() {
       : null;
     const sleepStartSql = normalizeTimeSql(notif.sleepStart, '22:00:00');
     const sleepEndSql = normalizeTimeSql(notif.sleepEnd, '07:00:00');
+    const mealEnabled = Boolean(notif.mealEnabled);
+    const mealTimes = Array.isArray(notif.mealTimes) && notif.mealTimes.length
+      ? [...notif.mealTimes].sort()
+      : ['08:00', '12:00', '16:00', '20:00'];
+    const workoutEnabled = Boolean(notif.workoutEnabled);
+    const workoutTimeSql = normalizeTimeSql(notif.workoutTime, '18:00:00');
 
     const { error } = await sb.from('profiles').upsert({
       ...basePayload,
@@ -720,6 +726,10 @@ async function syncProfileToSupabase() {
       next_water_reminder: nextWaterReminderIso,
       sleep_start: sleepStartSql,
       sleep_end: sleepEndSql,
+      meal_reminder_enabled: mealEnabled,
+      meal_reminder_times: mealTimes,
+      workout_reminder_enabled: workoutEnabled,
+      workout_reminder_time: workoutTimeSql,
     });
     // Fallback caso o usuário ainda não tenha rodado o ALTER TABLE no banco
     if (error && /column|schema cache/i.test(error.message || '')) {
@@ -804,6 +814,10 @@ async function fetchUserDataFromSupabase(userId, email) {
         ...(pf.next_water_reminder ? { nextWaterRemindAt: new Date(pf.next_water_reminder).getTime() } : {}),
         sleepStart: String(pf.sleep_start || pf.notifications?.sleepStart || '22:00').slice(0, 5),
         sleepEnd: String(pf.sleep_end || pf.notifications?.sleepEnd || '07:00').slice(0, 5),
+        ...(pf.meal_reminder_enabled != null ? { mealEnabled: Boolean(pf.meal_reminder_enabled) } : {}),
+        ...(Array.isArray(pf.meal_reminder_times) ? { mealTimes: pf.meal_reminder_times } : {}),
+        ...(pf.workout_reminder_enabled != null ? { workoutEnabled: Boolean(pf.workout_reminder_enabled) } : {}),
+        ...(pf.workout_reminder_time ? { workoutTime: String(pf.workout_reminder_time).slice(0, 5) } : {}),
       };
       st.trainingDays = Array.isArray(pf.training_days) ? pf.training_days : [1, 2, 3, 4, 5, 6];
       st.bestStreak = Number(pf.best_streak) || 0;
@@ -1360,6 +1374,49 @@ async function enableAndSyncWaterPush({ enabled, intervalMin, sleepStart, sleepE
     } catch (e) { /* fallback via syncProfileToSupabase */ }
   }
   return { ok: true, enabled: true, nextIso, nextDate, hasPush: Boolean(subJson) };
+}
+
+async function syncAlarmPushSettingsToSupabase({ ensureSubscription = false } = {}) {
+  const notif = S.notifications || {};
+  const mealEnabled = Boolean(notif.mealEnabled);
+  const workoutEnabled = Boolean(notif.workoutEnabled);
+  const mealTimes = Array.isArray(notif.mealTimes) && notif.mealTimes.length
+    ? [...notif.mealTimes].sort()
+    : [];
+  const workoutTime = String(notif.workoutTime || '18:00').slice(0, 5);
+
+  let subJson = notif.pushSubscription || null;
+  if (ensureSubscription && (mealEnabled || workoutEnabled)) {
+    if ('Notification' in window && Notification.permission !== 'granted') {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        toast('Permissão de notificações negada. Ative nas configurações do navegador para receber em segundo plano.');
+      } else {
+        S.notifications.enabled = true;
+      }
+    } else if ('Notification' in window && Notification.permission === 'granted') {
+      S.notifications.enabled = true;
+    }
+
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const freshSub = await subscribeUserToWebPush();
+      if (freshSub) subJson = freshSub;
+    }
+  }
+
+  if (sb && currentUserId) {
+    const payload = {
+      push_subscription: subJson,
+      meal_reminder_enabled: mealEnabled,
+      meal_reminder_times: mealTimes,
+      workout_reminder_enabled: workoutEnabled,
+      workout_reminder_time: normalizeTimeSql(workoutTime, '18:00:00'),
+    };
+    try {
+      await sb.from('profiles').update(payload).eq('id', currentUserId);
+    } catch (e) { /* fallback via syncProfileToSupabase */ }
+  }
+  return { ok: true, hasPush: Boolean(subJson) };
 }
 
 function urlBase64ToUint8Array(base64String) {
@@ -4325,8 +4382,9 @@ const ACTIONS = {
     render();
     toast('Medida do aluno removida');
   },
-  'remove-meal-time': id => {
+  'remove-meal-time': async id => {
     S.notifications.mealTimes = (S.notifications.mealTimes || []).filter(t => String(t) !== String(id));
+    await syncAlarmPushSettingsToSupabase({ ensureSubscription: false });
     commit(`Horário ${id} removido`);
   },
   'remove-avatar': () => {
@@ -5247,20 +5305,24 @@ const FORMS = {
     commit(`Hidratação agendada a cada ${min} min (silêncio ${sleepStart} às ${sleepEnd})`);
   },
 
-  'add-meal-time': f => {
+  'add-meal-time': async f => {
     const val = (f.mealTime.value || '').trim();
     if (!/^\d{2}:\d{2}$/.test(val)) return toast('Informe um horário válido (HH:MM)');
     const current = Array.isArray(S.notifications.mealTimes) ? S.notifications.mealTimes : [];
     if (current.includes(val)) return toast(`O horário ${val} já está configurado`);
     S.notifications.mealTimes = [...current, val].sort();
-    commit(`Alarme de alimentação adicionado às ${val}`);
+    S.notifications.mealEnabled = true;
+    await syncAlarmPushSettingsToSupabase({ ensureSubscription: true });
+    commit(`Alarme de alimentação agendado às ${val}`);
   },
 
-  'notif-workout': f => {
+  'notif-workout': async f => {
     const val = (f.workoutTime.value || '').trim();
     if (!/^\d{2}:\d{2}$/.test(val)) return toast('Informe um horário válido (HH:MM)');
     S.notifications.workoutTime = val;
-    commit(`Despertador de treino configurado para ${val}`);
+    S.notifications.workoutEnabled = true;
+    await syncAlarmPushSettingsToSupabase({ ensureSubscription: true });
+    commit(`Despertador de treino agendado para ${val}`);
   },
 
   'missed-workout': f => {
@@ -5683,6 +5745,8 @@ document.addEventListener('change', async e => {
       const intervalMin = Math.max(1, Number(S.notifications.waterIntervalMin) || 30);
       await enableAndSyncWaterPush({ enabled: isChecked, intervalMin });
       scheduleExactWaterTimer(false);
+    } else if (key === 'mealEnabled' || key === 'workoutEnabled') {
+      await syncAlarmPushSettingsToSupabase({ ensureSubscription: isChecked });
     }
     const labels = {
       waterEnabled: 'Lembrete de Hidratação',
