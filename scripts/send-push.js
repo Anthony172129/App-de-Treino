@@ -131,19 +131,26 @@ async function run() {
         return Number.isFinite(h) && Number.isFinite(m) ? (h * 60 + m) : -1;
       };
 
-      // 1. Cobrança de Hidratação via colunas dedicadas (water_reminder_enabled, water_interval_minutes, next_water_reminder)
+      // 1. Cobrança de Hidratação via colunas dedicadas + Janela de Silêncio (sleep_start -> sleep_end)
       const waterOn = p.water_reminder_enabled === true || (p.water_reminder_enabled == null && notif.waterEnabled !== false);
       if (waterOn) {
         const intervalMin = Math.max(1, Number(p.water_interval_minutes || notif.waterIntervalMin) || 30);
-        const intervalMs = intervalMin * 60000;
+        const sleepStart = p.sleep_start || notif.sleepStart || '22:00:00';
+        const sleepEnd = p.sleep_end || notif.sleepEnd || '07:00:00';
         const nextDueMs = p.next_water_reminder
           ? new Date(p.next_water_reminder).getTime()
           : (Number(notif.nextWaterRemindAt) || 0);
 
         const isDue = nextDueMs > 0 ? (br.timestamp >= nextDueMs) : true;
-        const quietOk = process.env.QUIET_HOURS_ENABLED === 'true' ? (br.hour >= 7 && br.hour < 23) : true;
+        const parseMin = (t, fh, fm) => {
+          const [h, m] = String(t || '').split(':').map(Number);
+          return (Number.isFinite(h) ? h : fh) * 60 + (Number.isFinite(m) ? m : fm);
+        };
+        const sMin = parseMin(sleepStart, 22, 0);
+        const eMin = parseMin(sleepEnd, 7, 0);
+        const inSleep = sMin > eMin ? (nowMinutes >= sMin || nowMinutes < eMin) : (sMin < eMin && nowMinutes >= sMin && nowMinutes < eMin);
 
-        if (isDue && quietOk) {
+        if (isDue && !inSleep) {
           const falta = Math.max(0, waterGoal - drankMl);
           messagesToSend.push({
             title: `Hora de beber água, ${nome}`,
@@ -153,10 +160,11 @@ async function run() {
             tag: 'pulso-water-reminder',
             url: './index.html#/app/nutricao',
           });
-          const nextMs = br.timestamp + intervalMs;
-          nextWaterReminderIso = new Date(nextMs).toISOString();
+          const { calculateNextWaterReminder } = require('../api/cron/water-reminders');
+          const nextDate = calculateNextWaterReminder(new Date(br.timestamp), intervalMin, sleepStart, sleepEnd);
+          nextWaterReminderIso = nextDate.toISOString();
           notif.lastWaterRemindAt = br.timestamp;
-          notif.nextWaterRemindAt = nextMs;
+          notif.nextWaterRemindAt = nextDate.getTime();
           notifModified = true;
         }
       }

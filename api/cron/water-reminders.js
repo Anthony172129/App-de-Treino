@@ -8,18 +8,16 @@
  *   Authorization: Bearer <CRON_SECRET>
  * (ou query string ?secret=<CRON_SECRET>)
  *
- * Fluxo (executado a cada 1 minuto por um agendador externo ou Vercel Cron):
- * 1. Busca em `profiles` onde:
- *      water_reminder_enabled = true
- *      AND next_water_reminder <= now()
- *      AND push_subscription IS NOT NULL
- * 2. Envia Web Push Notification real com `web-push` usando as chaves VAPID.
- * 3. Atualiza `next_water_reminder` para `now() + water_interval_minutes`
- *    (respeitando horário de silêncio noturno se QUIET_HOURS_ENABLED=true).
+ * Inclui Janela de Silêncio / Horário de Sono (sleep_start -> sleep_end, padrão 22:00 às 07:00)
+ * respeitando o fuso horário America/Sao_Paulo por padrão.
  */
 
 const webpush = require('web-push');
 const { createClient } = require('@supabase/supabase-js');
+
+const DEFAULT_TIMEZONE = 'America/Sao_Paulo';
+const DEFAULT_SLEEP_START = '22:00:00';
+const DEFAULT_SLEEP_END = '07:00:00';
 
 const MOTIVATIONAL_MESSAGES = [
   'Hora de beber água! Um copo agora mantém sua energia e foco lá em cima.',
@@ -28,29 +26,87 @@ const MOTIVATIONAL_MESSAGES = [
   'Hidratação em dia = mais disposição! Tome um copo de água agora.',
 ];
 
-function computeNextReminderIso(nowDate, intervalMinutes, quietHoursEnabled = false) {
-  const safeInterval = Math.max(1, Number(intervalMinutes) || 30);
-  const next = new Date(nowDate.getTime() + safeInterval * 60 * 1000);
+function parseTimeToMinutes(timeStr, fallbackH, fallbackM) {
+  const parts = String(timeStr || '').trim().split(':').map(Number);
+  const h = Number.isFinite(parts[0]) && parts[0] >= 0 && parts[0] <= 23 ? parts[0] : fallbackH;
+  const m = Number.isFinite(parts[1]) && parts[1] >= 0 && parts[1] <= 59 ? parts[1] : fallbackM;
+  return { h, m, total: h * 60 + m };
+}
 
-  if (quietHoursEnabled) {
-    // Horário de Brasília (UTC-3): silêncio entre 23:00 e 07:00
-    const brHour = Number(
-      new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/Sao_Paulo',
-        hour: '2-digit',
-        hour12: false,
-      }).format(next)
-    );
-    if (brHour >= 23 || brHour < 7) {
-      // Agenda para as 07:00 (UTC-3 = 10:00 UTC) do próximo amanhecer
-      const nextMorning = new Date(next);
-      if (brHour >= 23) nextMorning.setUTCDate(nextMorning.getUTCDate() + 1);
-      nextMorning.setUTCHours(10, 0, 0, 0);
-      return nextMorning.toISOString();
-    }
+function getZonedParts(date, timeZone = DEFAULT_TIMEZONE) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  return {
+    year: Number(map.year),
+    month: Number(map.month),
+    day: Number(map.day),
+    hour: Number(map.hour),
+    minute: Number(map.minute),
+    second: Number(map.second),
+  };
+}
+
+function zonedDateTimeToUtc(year, month, day, hour, minute, timeZone = DEFAULT_TIMEZONE) {
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  const zp = getZonedParts(new Date(utcGuess), timeZone);
+  const asUtc = Date.UTC(zp.year, zp.month - 1, zp.day, zp.hour, zp.minute, zp.second, 0);
+  return new Date(utcGuess - (asUtc - utcGuess));
+}
+
+function isMinutesInSleepWindow(localMin, startMin, endMin) {
+  if (startMin === endMin) return false;
+  if (startMin > endMin) {
+    // Cruza a meia-noite (ex.: 22:00 às 07:00)
+    return localMin >= startMin || localMin < endMin;
+  }
+  // Mesmo dia (ex.: 08:00 às 16:00)
+  return localMin >= startMin && localMin < endMin;
+}
+
+/**
+ * Calcula o próximo horário de lembrete de água respeitando a Janela de Silêncio (Horário de Sono).
+ */
+function calculateNextWaterReminder(
+  currentTime,
+  intervalMinutes,
+  sleepStart = DEFAULT_SLEEP_START,
+  sleepEnd = DEFAULT_SLEEP_END,
+  timeZone = DEFAULT_TIMEZONE
+) {
+  const baseMs = currentTime instanceof Date ? currentTime.getTime() : new Date(currentTime || Date.now()).getTime();
+  const safeInterval = Math.max(1, Number(intervalMinutes) || 30);
+  const next = new Date(baseMs + safeInterval * 60 * 1000);
+
+  const start = parseTimeToMinutes(sleepStart, 22, 0);
+  const end = parseTimeToMinutes(sleepEnd, 7, 0);
+  const zp = getZonedParts(next, timeZone);
+  const localMin = zp.hour * 60 + zp.minute;
+
+  if (!isMinutesInSleepWindow(localMin, start.total, end.total)) {
+    return next;
   }
 
-  return next.toISOString();
+  // Caiu dentro da janela de sono -> remarca para o próximo sleepEnd
+  let targetYear = zp.year;
+  let targetMonth = zp.month;
+  let targetDay = zp.day;
+  if (start.total > end.total && localMin >= start.total) {
+    // Ex.: 22:15 -> 07:00 da manhã seguinte
+    const tomorrow = new Date(Date.UTC(zp.year, zp.month - 1, zp.day + 1));
+    targetYear = tomorrow.getUTCFullYear();
+    targetMonth = tomorrow.getUTCMonth() + 1;
+    targetDay = tomorrow.getUTCDate();
+  }
+  return zonedDateTimeToUtc(targetYear, targetMonth, targetDay, end.h, end.m, timeZone);
 }
 
 function isAuthorized(req) {
@@ -76,7 +132,6 @@ module.exports = async function handler(req, res) {
   const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || process.env.VITE_VAPID_PUBLIC_KEY;
   const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY;
   const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:contato@pulsoapp.com';
-  const QUIET_HOURS_ENABLED = process.env.QUIET_HOURS_ENABLED === 'true';
 
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
     return res.status(500).json({
@@ -95,7 +150,7 @@ module.exports = async function handler(req, res) {
   // 1. Buscar perfis elegíveis para lembrete de hidratação
   const { data: dueProfiles, error } = await supabase
     .from('profiles')
-    .select('id, nome, email, push_subscription, water_interval_minutes, next_water_reminder, notifications')
+    .select('id, nome, email, push_subscription, water_interval_minutes, next_water_reminder, sleep_start, sleep_end, notifications')
     .eq('water_reminder_enabled', true)
     .not('push_subscription', 'is', null)
     .lte('next_water_reminder', nowIso);
@@ -105,6 +160,7 @@ module.exports = async function handler(req, res) {
   }
 
   let sent = 0;
+  let deferred = 0;
   let failed = 0;
   let cleaned = 0;
 
@@ -112,8 +168,29 @@ module.exports = async function handler(req, res) {
     const sub = profile.push_subscription;
     if (!sub || !sub.endpoint) continue;
 
-    const firstName = (profile.nome || profile.email || 'Atleta').split(' ')[0];
     const intervalMin = Math.max(1, Number(profile.water_interval_minutes) || 30);
+    const sleepStart = profile.sleep_start || profile.notifications?.sleepStart || DEFAULT_SLEEP_START;
+    const sleepEnd = profile.sleep_end || profile.notifications?.sleepEnd || DEFAULT_SLEEP_END;
+
+    // Proteção extra: se o momento atual já está na janela de sono, apenas remarca para sleep_end sem acordar o usuário
+    const nowZ = getZonedParts(now, DEFAULT_TIMEZONE);
+    const startP = parseTimeToMinutes(sleepStart, 22, 0);
+    const endP = parseTimeToMinutes(sleepEnd, 7, 0);
+    if (isMinutesInSleepWindow(nowZ.hour * 60 + nowZ.minute, startP.total, endP.total)) {
+      const wakeDate = calculateNextWaterReminder(now, 0, sleepStart, sleepEnd, DEFAULT_TIMEZONE);
+      const wakeIso = wakeDate.toISOString();
+      await supabase
+        .from('profiles')
+        .update({
+          next_water_reminder: wakeIso,
+          notifications: { ...(profile.notifications || {}), nextWaterRemindAt: wakeDate.getTime() },
+        })
+        .eq('id', profile.id);
+      deferred++;
+      continue;
+    }
+
+    const firstName = (profile.nome || profile.email || 'Atleta').split(' ')[0];
     const msgText = MOTIVATIONAL_MESSAGES[Math.floor(Math.random() * MOTIVATIONAL_MESSAGES.length)];
 
     const payload = JSON.stringify({
@@ -132,12 +209,13 @@ module.exports = async function handler(req, res) {
       await webpush.sendNotification(sub, payload);
       sent++;
 
-      // 3. Reagendar próximo ciclo: now() + water_interval_minutes
-      const nextIso = computeNextReminderIso(now, intervalMin, QUIET_HOURS_ENABLED);
+      // 3. Reagendar próximo ciclo respeitando a Janela de Silêncio (sleep_start -> sleep_end)
+      const nextDate = calculateNextWaterReminder(now, intervalMin, sleepStart, sleepEnd, DEFAULT_TIMEZONE);
+      const nextIso = nextDate.toISOString();
       const nextNotif = {
         ...(profile.notifications || {}),
         lastWaterRemindAt: now.getTime(),
-        nextWaterRemindAt: new Date(nextIso).getTime(),
+        nextWaterRemindAt: nextDate.getTime(),
       };
 
       await supabase
@@ -149,7 +227,6 @@ module.exports = async function handler(req, res) {
         .eq('id', profile.id);
     } catch (err) {
       failed++;
-      // Se a inscrição expirou ou foi revogada pelo navegador (404 / 410), limpa no banco
       if (err && (err.statusCode === 404 || err.statusCode === 410)) {
         cleaned++;
         await supabase
@@ -161,11 +238,10 @@ module.exports = async function handler(req, res) {
           })
           .eq('id', profile.id);
       } else {
-        // Evita loop infinito em falhas transitórias reagendando o próximo ciclo
-        const retryIso = computeNextReminderIso(now, intervalMin, QUIET_HOURS_ENABLED);
+        const retryDate = calculateNextWaterReminder(now, intervalMin, sleepStart, sleepEnd, DEFAULT_TIMEZONE);
         await supabase
           .from('profiles')
-          .update({ next_water_reminder: retryIso })
+          .update({ next_water_reminder: retryDate.toISOString() })
           .eq('id', profile.id);
       }
     }
@@ -175,8 +251,11 @@ module.exports = async function handler(req, res) {
     ok: true,
     checked: (dueProfiles || []).length,
     sent,
+    deferred,
     failed,
     cleaned,
     timestamp: nowIso,
   });
 };
+
+module.exports.calculateNextWaterReminder = calculateNextWaterReminder;

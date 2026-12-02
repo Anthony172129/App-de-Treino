@@ -706,6 +706,8 @@ async function syncProfileToSupabase() {
     const nextWaterReminderIso = waterEnabled && notif.nextWaterRemindAt
       ? new Date(Number(notif.nextWaterRemindAt)).toISOString()
       : null;
+    const sleepStartSql = normalizeTimeSql(notif.sleepStart, '22:00:00');
+    const sleepEndSql = normalizeTimeSql(notif.sleepEnd, '07:00:00');
 
     const { error } = await sb.from('profiles').upsert({
       ...basePayload,
@@ -716,6 +718,8 @@ async function syncProfileToSupabase() {
       water_reminder_enabled: waterEnabled,
       water_interval_minutes: waterIntervalMinutes,
       next_water_reminder: nextWaterReminderIso,
+      sleep_start: sleepStartSql,
+      sleep_end: sleepEndSql,
     });
     // Fallback caso o usuário ainda não tenha rodado o ALTER TABLE no banco
     if (error && /column|schema cache/i.test(error.message || '')) {
@@ -798,6 +802,8 @@ async function fetchUserDataFromSupabase(userId, email) {
         ...(pf.water_reminder_enabled != null ? { waterEnabled: Boolean(pf.water_reminder_enabled) } : {}),
         ...(pf.water_interval_minutes != null ? { waterIntervalMin: Number(pf.water_interval_minutes) } : {}),
         ...(pf.next_water_reminder ? { nextWaterRemindAt: new Date(pf.next_water_reminder).getTime() } : {}),
+        sleepStart: String(pf.sleep_start || pf.notifications?.sleepStart || '22:00').slice(0, 5),
+        sleepEnd: String(pf.sleep_end || pf.notifications?.sleepEnd || '07:00').slice(0, 5),
       };
       st.trainingDays = Array.isArray(pf.training_days) ? pf.training_days : [1, 2, 3, 4, 5, 6];
       st.bestStreak = Number(pf.best_streak) || 0;
@@ -1200,10 +1206,94 @@ const VAPID_PUBLIC_KEY = getVapidPublicKey();
 let swRegistration = null;
 let waterExactTimeout = null;
 
-async function enableAndSyncWaterPush({ enabled, intervalMin }) {
+const DEFAULT_USER_TIMEZONE = 'America/Sao_Paulo';
+
+function normalizeTimeSql(val, fallback = '22:00:00') {
+  const s = String(val || '').trim();
+  if (/^\d{2}:\d{2}:\d{2}$/.test(s)) return s;
+  if (/^\d{2}:\d{2}$/.test(s)) return `${s}:00`;
+  return fallback;
+}
+
+function parseTimeToMinutes(timeStr, fallbackH, fallbackM) {
+  const parts = String(timeStr || '').trim().split(':').map(Number);
+  const h = Number.isFinite(parts[0]) && parts[0] >= 0 && parts[0] <= 23 ? parts[0] : fallbackH;
+  const m = Number.isFinite(parts[1]) && parts[1] >= 0 && parts[1] <= 59 ? parts[1] : fallbackM;
+  return { h, m, total: h * 60 + m };
+}
+
+function getZonedDateParts(date, timeZone = DEFAULT_USER_TIMEZONE) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+  const map = Object.fromEntries(parts.map(p => [p.type, p.value]));
+  return {
+    year: Number(map.year),
+    month: Number(map.month),
+    day: Number(map.day),
+    hour: Number(map.hour),
+    minute: Number(map.minute),
+    second: Number(map.second),
+  };
+}
+
+function zonedDateTimeToUtc(year, month, day, hour, minute, timeZone = DEFAULT_USER_TIMEZONE) {
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  const zp = getZonedDateParts(new Date(utcGuess), timeZone);
+  const asUtc = Date.UTC(zp.year, zp.month - 1, zp.day, zp.hour, zp.minute, zp.second, 0);
+  return new Date(utcGuess - (asUtc - utcGuess));
+}
+
+function calculateNextWaterReminder(
+  currentTime,
+  intervalMinutes,
+  sleepStart = '22:00:00',
+  sleepEnd = '07:00:00',
+  timeZone = DEFAULT_USER_TIMEZONE
+) {
+  const baseMs = currentTime instanceof Date ? currentTime.getTime() : new Date(currentTime || Date.now()).getTime();
+  const safeInterval = Math.max(0, Number(intervalMinutes) || 0);
+  const next = new Date(baseMs + safeInterval * 60000);
+
+  const start = parseTimeToMinutes(sleepStart, 22, 0);
+  const end = parseTimeToMinutes(sleepEnd, 7, 0);
+  if (start.total === end.total) return next;
+
+  const zp = getZonedDateParts(next, timeZone);
+  const localMin = zp.hour * 60 + zp.minute;
+  const inSleep = start.total > end.total
+    ? (localMin >= start.total || localMin < end.total)
+    : (localMin >= start.total && localMin < end.total);
+
+  if (!inSleep) return next;
+
+  let targetYear = zp.year;
+  let targetMonth = zp.month;
+  let targetDay = zp.day;
+  if (start.total > end.total && localMin >= start.total) {
+    const tomorrow = new Date(Date.UTC(zp.year, zp.month - 1, zp.day + 1));
+    targetYear = tomorrow.getUTCFullYear();
+    targetMonth = tomorrow.getUTCMonth() + 1;
+    targetDay = tomorrow.getUTCDate();
+  }
+  return zonedDateTimeToUtc(targetYear, targetMonth, targetDay, end.h, end.m, timeZone);
+}
+
+async function enableAndSyncWaterPush({ enabled, intervalMin, sleepStart, sleepEnd }) {
   const safeMin = Math.max(1, Math.min(720, Math.round(Number(intervalMin) || Number(S.notifications?.waterIntervalMin) || 30)));
+  const safeSleepStart = String(sleepStart || S.notifications?.sleepStart || '22:00').slice(0, 5);
+  const safeSleepEnd = String(sleepEnd || S.notifications?.sleepEnd || '07:00').slice(0, 5);
   S.notifications.waterIntervalMin = safeMin;
   S.notifications.waterEnabled = Boolean(enabled);
+  S.notifications.sleepStart = safeSleepStart;
+  S.notifications.sleepEnd = safeSleepEnd;
 
   if (!enabled) {
     S.notifications.nextWaterRemindAt = 0;
@@ -1213,6 +1303,8 @@ async function enableAndSyncWaterPush({ enabled, intervalMin }) {
           water_reminder_enabled: false,
           water_interval_minutes: safeMin,
           next_water_reminder: null,
+          sleep_start: normalizeTimeSql(safeSleepStart, '22:00:00'),
+          sleep_end: normalizeTimeSql(safeSleepEnd, '07:00:00'),
         }).eq('id', currentUserId);
       } catch (e) { /* fallback via syncProfileToSupabase */ }
     }
@@ -1238,25 +1330,36 @@ async function enableAndSyncWaterPush({ enabled, intervalMin }) {
     if (freshSub) subJson = freshSub;
   }
 
-  // 3. Calcula imediatamente o próximo horário (agora + water_interval_minutes)
-  const now = Date.now();
-  const nextMs = now + safeMin * 60000;
-  const nextIso = new Date(nextMs).toISOString();
-  S.notifications.lastWaterRemindAt = now;
-  S.notifications.nextWaterRemindAt = nextMs;
+  // 3. Calcula imediatamente o próximo horário respeitando a Janela de Silêncio (sleep_start -> sleep_end)
+  const now = new Date();
+  const nextDate = calculateNextWaterReminder(now, safeMin, safeSleepStart, safeSleepEnd, DEFAULT_USER_TIMEZONE);
+  const nextIso = nextDate.toISOString();
+  S.notifications.lastWaterRemindAt = now.getTime();
+  S.notifications.nextWaterRemindAt = nextDate.getTime();
 
   // 4. Salva diretamente na tabela profiles
   if (sb && currentUserId) {
+    const payload = {
+      push_subscription: subJson,
+      water_reminder_enabled: true,
+      water_interval_minutes: safeMin,
+      next_water_reminder: nextIso,
+      sleep_start: normalizeTimeSql(safeSleepStart, '22:00:00'),
+      sleep_end: normalizeTimeSql(safeSleepEnd, '07:00:00'),
+    };
     try {
-      await sb.from('profiles').update({
-        push_subscription: subJson,
-        water_reminder_enabled: true,
-        water_interval_minutes: safeMin,
-        next_water_reminder: nextIso,
-      }).eq('id', currentUserId);
+      const { error } = await sb.from('profiles').update(payload).eq('id', currentUserId);
+      if (error && /column|schema cache/i.test(error.message || '')) {
+        await sb.from('profiles').update({
+          push_subscription: subJson,
+          water_reminder_enabled: true,
+          water_interval_minutes: safeMin,
+          next_water_reminder: nextIso,
+        }).eq('id', currentUserId);
+      }
     } catch (e) { /* fallback via syncProfileToSupabase */ }
   }
-  return { ok: true, enabled: true, nextIso, hasPush: Boolean(subJson) };
+  return { ok: true, enabled: true, nextIso, nextDate, hasPush: Boolean(subJson) };
 }
 
 function urlBase64ToUint8Array(base64String) {
@@ -3396,15 +3499,26 @@ function renderConfiguracoes() {
       <div class="row-2">
         <label class="field">
           <span>Lembrar a cada (minutos):</span>
-          <input name="waterIntervalMin" type="number" min="1" max="720" value="${Number(notif.waterIntervalMin) || 90}" placeholder="Ex.: 45" required ${waterOn ? '' : 'disabled'} />
+          <input name="waterIntervalMin" type="number" min="1" max="720" value="${Number(notif.waterIntervalMin) || 30}" placeholder="Ex.: 30" required ${waterOn ? '' : 'disabled'} />
         </label>
         <label class="field">
           <span>Próximo disparo de água em:</span>
           <input id="water-timer-countdown" value="${!waterOn ? 'Lembrete desativado' : (waterOf(k) >= waterGoal(k) ? 'Meta de água concluída hoje' : formatWaterCountdown((notif.nextWaterRemindAt || (Date.now() + getWaterIntervalMs())) - Date.now()))}" disabled />
         </label>
       </div>
+      <div class="row-2">
+        <label class="field">
+          <span>Silêncio — Dormir (opcional)</span>
+          <input name="sleepStart" type="time" value="${esc(String(notif.sleepStart || '22:00').slice(0, 5))}" ${waterOn ? '' : 'disabled'} />
+        </label>
+        <label class="field">
+          <span>Silêncio — Acordar (opcional)</span>
+          <input name="sleepEnd" type="time" value="${esc(String(notif.sleepEnd || '07:00').slice(0, 5))}" ${waterOn ? '' : 'disabled'} />
+        </label>
+      </div>
+      <p class="note" style="margin:-4px 0 0">Janela de sono padrão: <b>22:00 às 07:00</b>. Alertas que caírem nesse período são remarcados automaticamente para o horário de acordar.</p>
       <div>
-        <button type="submit" class="btn water small" ${waterOn ? '' : 'disabled'}>${ICON.clock}<span>Salvar intervalo e reiniciar timer</span></button>
+        <button type="submit" class="btn water small" ${waterOn ? '' : 'disabled'}>${ICON.clock}<span>Salvar intervalo e silêncio</span></button>
       </div>
     </form>
   </div>
@@ -5126,9 +5240,11 @@ const FORMS = {
 
   'notif-water': async f => {
     const min = Math.max(1, Math.min(720, Math.round(+f.waterIntervalMin.value || 30)));
-    await enableAndSyncWaterPush({ enabled: true, intervalMin: min });
+    const sleepStart = (f.sleepStart?.value || '').trim() || '22:00';
+    const sleepEnd = (f.sleepEnd?.value || '').trim() || '07:00';
+    await enableAndSyncWaterPush({ enabled: true, intervalMin: min, sleepStart, sleepEnd });
     scheduleExactWaterTimer(false);
-    commit(`Lembrete de hidratação agendado para cada ${min} min`);
+    commit(`Hidratação agendada a cada ${min} min (silêncio ${sleepStart} às ${sleepEnd})`);
   },
 
   'add-meal-time': f => {

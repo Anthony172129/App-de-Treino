@@ -868,5 +868,10 @@ create index if not exists idx_profiles_water_push_due
   on public.profiles (next_water_reminder)
   where water_reminder_enabled = true and push_subscription is not null;
 
+-- Janela de Silêncio / Horário de Sono (padrão 22:00 às 07:00)
+alter table public.profiles
+  add column if not exists sleep_start time not null default '22:00:00',
+  add column if not exists sleep_end time not null default '07:00:00';
+
 
 
