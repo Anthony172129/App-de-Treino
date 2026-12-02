@@ -919,5 +919,19 @@ with check (
   or public.is_admin()
 );
 
+-- =========================================================================
+-- ATUALIZAÇÃO: Tipo (Físico/Esportivo) e Esporte no Banco de Exercícios e Protocolos
+-- =========================================================================
+alter table public.exercises_catalog
+  add column if not exists tipo text not null default 'fisico',
+  add column if not exists esporte text not null default '';
+
+create index if not exists idx_exercises_catalog_tipo_grupo
+  on public.exercises_catalog (tipo, grupo_muscular);
+
+alter table public.workout_protocols
+  add column if not exists tipo text not null default 'fisico',
+  add column if not exists esporte text not null default '';
+
 
 

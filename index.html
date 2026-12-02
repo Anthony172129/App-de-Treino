@@ -247,17 +247,32 @@
     </form>
   </dialog>
 
-  <!-- Diálogo para Criar/Editar Protocolo de Treino (Personal Trainer) -->
-  <dialog id="protocol-dialog" class="dialog">
+  <!-- Diálogo para Criar/Editar Protocolo de Treino (Físico ou Esportivo — somente exercícios do banco) -->
+  <dialog id="protocol-dialog" class="dialog" style="width:min(660px,calc(100vw - 20px))">
     <form id="protocol-form" method="dialog" data-form="protocol">
       <h2 id="protocol-dialog-title">Novo protocolo de treino</h2>
+      <p class="sub" style="margin-bottom:4px">Escolha o grupo muscular/categoria de cada item para selecionar exclusivamente exercícios cadastrados no banco de dados.</p>
       <input type="hidden" name="pid" />
+      <div class="row-2">
+        <label class="field">
+          <span>Tipo de protocolo *</span>
+          <select name="tipo" id="proto-tipo" required>
+            <option value="fisico">Treino Físico</option>
+            <option value="esportivo">Treino Esportivo</option>
+          </select>
+        </label>
+        <label class="field" id="proto-esporte-wrap" style="display:none">
+          <span>Esporte *</span>
+          <select name="esporte" id="proto-esporte">
+            <option value="">— Selecione o esporte —</option>
+          </select>
+        </label>
+      </div>
       <label class="field"><span>Nome do protocolo *</span><input name="nome" required placeholder="Ex.: Hipertrofia A — Peito e Tríceps" /></label>
-      <label class="field"><span>Foco / Categoria</span><input name="foco" placeholder="Ex.: Hipertrofia, Emagrecimento, Iniciante" /></label>
+      <label class="field"><span>Foco / Categoria</span><input name="foco" placeholder="Ex.: Hipertrofia, Emagrecimento, Finalização" /></label>
       <label class="field"><span>Descrição / Observações (opcional)</span><input name="descricao" placeholder="Ex.: Descanso de 60s entre séries" /></label>
-      <div class="ex-head"><span>Exercício</span><span>Séries</span><span>Meta reps</span><span></span></div>
       <div id="proto-rows" class="ex-rows"></div>
-      <button type="button" class="btn ghost small" data-action="add-proto-row">+ Adicionar exercício</button>
+      <button type="button" class="btn ghost small" data-action="add-proto-row">+ Adicionar exercício do banco</button>
       <div class="dialog-actions">
         <button type="button" class="btn ghost" data-action="close-protocol-dialog">Cancelar</button>
         <button type="submit" class="btn primary">Salvar protocolo</button>

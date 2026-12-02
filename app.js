@@ -279,15 +279,93 @@ function resetAlunosViewState() {
   editingClassId = null;
 }
 
+function getCatalogPool(tipo = 'fisico', esporte = '') {
+  const targetTipo = tipo === 'esportivo' ? 'esportivo' : 'fisico';
+  const targetSport = String(esporte || '').trim().toLowerCase();
+  return (catalogExercises || []).filter(ex => {
+    const exTipo = ex.tipo === 'esportivo' ? 'esportivo' : 'fisico';
+    if (exTipo !== targetTipo) return false;
+    if (targetTipo === 'esportivo' && targetSport) {
+      const exSport = String(ex.esporte || '').trim().toLowerCase();
+      return !exSport || exSport === targetSport;
+    }
+    return true;
+  });
+}
+
+function getCatalogGroups(tipo = 'fisico', esporte = '') {
+  const pool = getCatalogPool(tipo, esporte);
+  const set = new Set();
+  pool.forEach(ex => {
+    const g = String(ex.grupo_muscular || '').trim();
+    if (g) set.add(g);
+  });
+  return [...set].sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
+}
+
+function getCatalogExercisesByGroup(tipo = 'fisico', esporte = '', grupo = '') {
+  const pool = getCatalogPool(tipo, esporte);
+  const gNorm = String(grupo || '').trim().toLowerCase();
+  return pool
+    .filter(ex => !gNorm || String(ex.grupo_muscular || '').trim().toLowerCase() === gNorm)
+    .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' }));
+}
+
 async function applyProtocolToStudent(protocolId, studentId) {
   const proto = workoutProtocols.find(p => String(p.id) === String(protocolId));
   if (!proto) return toast('Protocolo não encontrado.');
   if (!studentId) return toast('Selecione um aluno para aplicar o protocolo.');
 
   const stProfile = allProfilesList.find(u => String(u.id) === String(studentId));
+  const isSport = proto.tipo === 'esportivo';
+
+  if (isSport) {
+    const targetList = (studentSportWorkoutsMap[String(studentId)] ||= []);
+    const itens = (proto.exercicios || []).map(ex => ({
+      nome: ex.nome,
+      grupo_muscular: ex.grupo_muscular || '',
+      series: Math.max(1, Number(ex.series) || 3),
+      reps: String(ex.reps || '10 min'),
+    }));
+    const newSw = {
+      id: uid(),
+      user_id: String(studentId),
+      trainer_id: currentUserId || null,
+      esporte: proto.esporte || stProfile?.esporte || '',
+      nome: proto.nome,
+      foco: proto.foco || '',
+      descricao: proto.descricao || '',
+      itens,
+    };
+    if (sb && String(studentId).length > 10) {
+      try {
+        const { data: row } = await sb.from('sport_workouts').insert({
+          user_id: studentId,
+          trainer_id: currentUserId || null,
+          esporte: newSw.esporte,
+          nome: newSw.nome,
+          foco: newSw.foco,
+          descricao: newSw.descricao,
+          itens,
+        }).select().single();
+        if (row?.id) newSw.id = row.id;
+      } catch (e) { /* salva local */ }
+    }
+    targetList.push(newSw);
+    if (stProfile?.email) {
+      const localSt = loadUserState(stProfile.email);
+      localSt.sportWorkouts = targetList;
+      localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
+    }
+    render();
+    toast(`Protocolo esportivo "${proto.nome}" aplicado para ${stProfile?.nome || 'o aluno'}`);
+    return;
+  }
+
   const targetList = (studentWorkoutsMap[String(studentId)] ||= []);
   const exercicios = (proto.exercicios || []).map(ex => ({
     nome: ex.nome,
+    grupo_muscular: ex.grupo_muscular || '',
     series: Math.max(1, Number(ex.series) || 3),
     reps: String(ex.reps || '10-12'),
     carga: '',
@@ -1051,6 +1129,8 @@ async function fetchAllProfilesForAdminOrTrainer() {
         saveLocalProtocols(allP.map(pr => ({
           id: pr.id,
           trainer_id: pr.trainer_id,
+          tipo: pr.tipo || 'fisico',
+          esporte: pr.esporte || '',
           nome: pr.nome,
           foco: pr.foco || '',
           descricao: pr.descricao || '',
@@ -1996,26 +2076,47 @@ function renderAdminUsers() {
 }
 
 function renderAdminCatalog() {
+  const sortedSports = sortSports(sportsList);
+  const groups = [
+    'Peito', 'Costas', 'Pernas', 'Ombros', 'Bíceps', 'Tríceps', 'Abdômen', 'Glúteos', 'Cardio / Full Body',
+    'Finalização', 'Passe', 'Drible / Condução', 'Defesa / Marcação', 'Agilidade / Velocidade', 'Tático / Coletivo', 'Mobilidade / Aquecimento',
+  ];
   return `
   <div class="grid-2">
     <div class="card">
       <h2>${ICON.plus} Cadastrar Exercício no Catálogo Base</h2>
-      <p class="sub">Estes exercícios ficam disponíveis no catálogo para montar treinos personalizados.</p>
+      <p class="sub">Estes exercícios ficam disponíveis no banco para montar protocolos de treino (físicos e esportivos).</p>
       <form class="form" data-form="admin-catalog">
         <label class="field">
           <span>Nome do exercício *</span>
-          <input name="nome" required placeholder="Ex.: Supino Inclinado com Halteres" />
+          <input name="nome" required placeholder="Ex.: Supino Reto com Barra ou Arremesso em Movimento" />
         </label>
         <div class="row-2">
           <label class="field">
-            <span>Grupo muscular *</span>
+            <span>Tipo *</span>
+            <select name="tipo" required>
+              <option value="fisico">Treino Físico</option>
+              <option value="esportivo">Treino Esportivo</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Esporte (para Esportivo)</span>
+            <select name="esporte">
+              <option value="">— Geral / Não se aplica —</option>
+              ${sortedSports.map(sp => `<option value="${esc(sp.nome)}">${esc(sp.nome)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <div class="row-2">
+          <label class="field">
+            <span>Grupo muscular / Categoria *</span>
             <select name="grupo_muscular" required>
-              ${['Peito', 'Costas', 'Pernas', 'Ombros', 'Bíceps', 'Tríceps', 'Abdômen', 'Glúteos', 'Cardio / Full Body'].map(g => `<option value="${g}">${g}</option>`).join('')}
+              ${groups.map(g => `<option value="${g}">${g}</option>`).join('')}
             </select>
           </label>
           <label class="field">
             <span>Equipamento *</span>
-            <input name="equipamento" required placeholder="Ex.: Halteres e Banco 30°" value="Livre / Halteres" />
+            <input name="equipamento" required placeholder="Ex.: Barra / Halteres / Quadra" />
           </label>
         </div>
         <div class="row-2">
@@ -2042,12 +2143,12 @@ function renderAdminCatalog() {
 
     <div class="card">
       <h2>Exercícios Cadastrados (${catalogExercises.length})</h2>
-      <p class="sub">Disponíveis para a geração automática de treinos e fichas manuais.</p>
-      <ul class="list" style="max-height:420px;overflow-y:auto">
+      <p class="sub">Disponíveis para protocolos físicos e esportivos filtrados por grupo.</p>
+      <ul class="list" style="max-height:460px;overflow-y:auto">
         ${catalogExercises.length ? catalogExercises.map(ex => `
           <li class="item">
             <div>
-              <div class="t">${esc(ex.nome)}</div>
+              <div class="t">${esc(ex.nome)} <span class="role-chip ${ex.tipo === 'esportivo' ? 'trainer' : ''}">${ex.tipo === 'esportivo' ? esc(ex.esporte || 'Esportivo') : 'Físico'}</span></div>
               <div class="m"><b class="c-lime">${esc(ex.grupo_muscular)}</b> · ${esc(ex.equipamento || 'Livre')} · ${esc(ex.nivel || 'intermediario')} ${ex.media_url ? `· <a href="${esc(ex.media_url)}" target="_blank" rel="noopener" class="c-water">Ver mídia</a>` : ''}</div>
             </div>
             <span class="role-chip user">Ativo</span>
@@ -2230,7 +2331,11 @@ function renderProtocolos() {
           <div class="class-tab-box">
             <div class="class-tab-box-head">
               <div style="min-width:0">
-                <div class="plan-name" style="font-size:1.05rem">${esc(pr.nome)}${pr.foco ? ` <span class="role-chip trainer">${esc(pr.foco)}</span>` : ''}</div>
+                <div class="plan-name" style="font-size:1.05rem">
+                  ${esc(pr.nome)}
+                  <span class="role-chip ${pr.tipo === 'esportivo' ? 'trainer' : 'user'}">${pr.tipo === 'esportivo' ? esc(pr.esporte || 'Esportivo') : 'Físico'}</span>
+                  ${pr.foco ? ` <span class="role-chip">${esc(pr.foco)}</span>` : ''}
+                </div>
                 ${pr.descricao ? `<p class="note" style="margin:4px 0 0;color:var(--muted)">${esc(pr.descricao)}</p>` : ''}
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;flex:none">
@@ -2242,7 +2347,7 @@ function renderProtocolos() {
             <div style="display:grid;gap:6px">
               ${(pr.exercicios || []).length ? pr.exercicios.map((ex, idx) => `
                 <div class="item" style="grid-template-columns:minmax(0,1fr);background:var(--surface);padding:9px 12px">
-                  <div class="t">${idx + 1}. ${esc(ex.nome)} <span class="m" style="margin-left:6px">${ex.series}x ${esc(ex.reps)}</span></div>
+                  <div class="t">${idx + 1}. ${esc(ex.nome)} ${ex.grupo_muscular ? `<span class="role-chip" style="margin-left:4px">${esc(ex.grupo_muscular)}</span>` : ''} <span class="m" style="margin-left:6px">${ex.series}x ${esc(ex.reps)}</span></div>
                 </div>
               `).join('') : '<p class="empty" style="padding:6px 0">Sem exercícios cadastrados neste protocolo.</p>'}
             </div>
@@ -3076,7 +3181,7 @@ function renderExecutionView() {
   if (!activeExecution) return '';
   const ex = activeExecution;
 
-  // FASE 1: Pré-início — exige foto inicial obrigatória antes de começar o cronômetro
+  // FASE 1: Pré-início — botão direto para iniciar o cronômetro do treino
   if (ex.phase !== 'running') {
     return `
     <div class="exec-screen" id="exec-screen">
@@ -3090,18 +3195,11 @@ function renderExecutionView() {
 
       ${ex.descricao ? `<p class="sub" style="margin:0">${esc(ex.descricao)}</p>` : ''}
 
-      <div class="photo-capture-box">
-        <div>
-          <h3 style="margin:0;font-size:1rem">Foto obrigatória de início do treino</h3>
-          <p class="note" style="margin:4px 0 0">Tire ou selecione uma foto para liberar o início do treino e disparar o cronômetro segundo a segundo.</p>
-        </div>
-        ${ex.startPhotoUrl ? `<img src="${esc(ex.startPhotoUrl)}" alt="Foto de início do treino" class="photo-preview-img" />` : ''}
+      <div class="card" style="background:var(--bg-2)">
+        <h3 style="margin:0 0 6px;font-size:1rem">Pronto para começar?</h3>
+        <p class="note" style="margin:0 0 14px">Ao tocar abaixo, o cronômetro do treino começará a contar segundo a segundo.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <label class="btn ghost small" style="cursor:pointer">
-            <span>${ex.startPhotoUrl ? 'Trocar foto de início' : 'Tirar / Enviar foto de início'}</span>
-            <input type="file" id="exec-start-photo-input" accept="image/*" capture="environment" style="display:none" />
-          </label>
-          <button type="button" class="btn primary" data-action="begin-workout-timer" ${ex.startPhotoUrl ? '' : 'disabled'}>
+          <button type="button" class="btn primary" data-action="begin-workout-timer">
             ${ICON.clock}<span>Começar Treino Agora</span>
           </button>
         </div>
@@ -3109,7 +3207,7 @@ function renderExecutionView() {
     </div>`;
   }
 
-  // FASE 2: Treino em andamento — cronômetro segundo a segundo + foto obrigatória no final
+  // FASE 2: Treino em andamento — cronômetro segundo a segundo
   const elapsedMs = ex.startedAt ? (Date.now() - ex.startedAt) : 0;
   const estMin = Math.max(15, Math.ceil(elapsedMs / 60000));
   const sweatMl = workoutSweatWaterMl(estMin, ACTIVITIES[ex.tipo]?.met || 5);
@@ -3131,7 +3229,6 @@ function renderExecutionView() {
         <div class="exec-stopwatch" id="exec-stopwatch">${formatStopwatch(elapsedMs)}</div>
       </div>
       <div style="display:flex;align-items:center;gap:10px">
-        ${ex.startPhotoUrl ? `<img src="${esc(ex.startPhotoUrl)}" alt="Início" style="width:44px;height:44px;object-fit:cover;border-radius:10px;border:1px solid var(--line)" title="Foto de início registrada" />` : ''}
         <span class="role-chip user">Iniciado</span>
       </div>
     </div>
@@ -3194,21 +3291,10 @@ function renderExecutionView() {
           </div>` : '<p class="empty" style="padding:8px 0">Execute o treino conforme orientação do treinador.</p>'}
       </div>`}
 
-      <div class="photo-capture-box">
-        <div>
-          <h3 style="margin:0;font-size:1rem">Foto obrigatória de encerramento do treino</h3>
-          <p class="note" style="margin:4px 0 0">Envie a foto final para fechar o treino e salvar o tempo registrado no cronômetro.</p>
-        </div>
-        ${ex.endPhotoUrl ? `<img src="${esc(ex.endPhotoUrl)}" alt="Foto final do treino" class="photo-preview-img" />` : ''}
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          <label class="btn ghost small" style="cursor:pointer">
-            <span>${ex.endPhotoUrl ? 'Trocar foto final' : 'Tirar / Enviar foto final'}</span>
-            <input type="file" id="exec-end-photo-input" accept="image/*" capture="environment" style="display:none" />
-          </label>
-          <button type="submit" class="btn primary" id="finish-exec-btn" ${ex.endPhotoUrl ? '' : 'disabled'}>
-            ${ICON.check}<span>Finalizar e fechar treino</span>
-          </button>
-        </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+        <button type="submit" class="btn primary" id="finish-exec-btn">
+          ${ICON.check}<span>Finalizar e fechar treino</span>
+        </button>
       </div>
     </form>
   </div>`;
@@ -4893,7 +4979,7 @@ const ACTIONS = {
     openWorkoutDialog(S.workouts.find(x => String(x.id) === String(id)));
   },
   'add-ex-row': () => addExRow(),
-  'del-ex-row': (id, btn) => btn.closest('.ex-row').remove(),
+  'del-ex-row': (id, btn) => btn.closest('.ex-row, .proto-row')?.remove(),
   'close-dialog': () => $('#workout-dialog').close(),
   'open-class-workouts': id => {
     if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos da turma.');
@@ -5030,9 +5116,6 @@ const ACTIONS = {
   },
   'begin-workout-timer': () => {
     if (!activeExecution) return;
-    if (!activeExecution.startPhotoUrl) {
-      return toast('Tire ou selecione a foto de início antes de começar o treino.');
-    }
     activeExecution.phase = 'running';
     activeExecution.startedAt = Date.now();
     render();
@@ -5145,30 +5228,99 @@ function openClassExerciseDialog(classId, workoutId, exIdx = -1, item = null) {
   f.nome.focus();
 }
 
-function addProtoRow(e = { nome: '', series: '', reps: '' }) {
+function populateProtoExerciseSelect(rowEl, tipo, esporte, grupo, selectedName = '') {
+  const exSel = rowEl.querySelector('select[name="pr-nome"]');
+  if (!exSel) return;
+  if (!grupo) {
+    exSel.innerHTML = '<option value="">— Selecione primeiro o grupo —</option>';
+    exSel.disabled = true;
+    return;
+  }
+  const items = getCatalogExercisesByGroup(tipo, esporte, grupo);
+  if (!items.length) {
+    exSel.innerHTML = '<option value="">Nenhum exercício cadastrado neste grupo</option>';
+    exSel.disabled = true;
+    return;
+  }
+  exSel.disabled = false;
+  exSel.innerHTML = '<option value="">— Selecione o exercício —</option>' +
+    items.map(it => `<option value="${esc(it.nome)}" ${String(selectedName).toLowerCase() === String(it.nome).toLowerCase() ? 'selected' : ''}>${esc(it.nome)}</option>`).join('');
+}
+
+function addProtoRow(e = { grupo_muscular: '', nome: '', series: '', reps: '' }) {
+  const f = $('#protocol-form');
+  const tipo = f?.tipo?.value || 'fisico';
+  const esporte = f?.esporte?.value || '';
+  const groups = getCatalogGroups(tipo, esporte);
+
+  // Se veio um exercício salvo sem grupo_muscular, tenta inferir o grupo pelo catálogo
+  let initGrupo = e.grupo_muscular || '';
+  if (!initGrupo && e.nome) {
+    const found = getCatalogPool(tipo, esporte).find(x => String(x.nome).toLowerCase() === String(e.nome).toLowerCase());
+    if (found) initGrupo = found.grupo_muscular || '';
+  }
+
   const row = document.createElement('div');
-  row.className = 'ex-row';
-  row.innerHTML = `<input name="pr-nome" list="catalog-exercises-list" placeholder="Nome do exercício" value="${esc(e.nome)}" aria-label="Exercício" required />
+  row.className = 'proto-row';
+  row.innerHTML = `
+    <select name="pr-grupo" aria-label="Grupo muscular" required>
+      <option value="">${groups.length ? '— Grupo muscular / Categoria —' : 'Nenhum grupo no banco'}</option>
+      ${groups.map(g => `<option value="${esc(g)}" ${initGrupo.toLowerCase() === g.toLowerCase() ? 'selected' : ''}>${esc(g)}</option>`).join('')}
+    </select>
+    <select name="pr-nome" aria-label="Exercício do banco" required></select>
     <input name="pr-series" type="number" min="1" max="20" value="${esc(e.series)}" placeholder="Séries" aria-label="Séries" required />
     <input name="pr-reps" value="${esc(e.reps)}" placeholder="Ex: 10-12" aria-label="Meta reps" required />
     <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover exercício">${ICON.trash}</button>`;
+
   $('#proto-rows').appendChild(row);
-  if (!e.nome) row.querySelector('input').focus();
+  populateProtoExerciseSelect(row, tipo, esporte, initGrupo, e.nome || '');
+}
+
+function refreshProtoDialogRows() {
+  const f = $('#protocol-form');
+  if (!f) return;
+  const tipo = f.tipo?.value || 'fisico';
+  const esporte = f.esporte?.value || '';
+  const espWrap = $('#proto-esporte-wrap');
+  const espSel = $('#proto-esporte');
+  if (espWrap) espWrap.style.display = tipo === 'esportivo' ? '' : 'none';
+  if (espSel) espSel.required = tipo === 'esportivo';
+
+  const groups = getCatalogGroups(tipo, esporte);
+  $$('.proto-row', f).forEach(row => {
+    const gSel = row.querySelector('select[name="pr-grupo"]');
+    const prevG = gSel?.value || '';
+    const validG = groups.find(g => g.toLowerCase() === prevG.toLowerCase()) || '';
+    if (gSel) {
+      gSel.innerHTML = `<option value="">${groups.length ? '— Grupo muscular / Categoria —' : 'Nenhum grupo no banco'}</option>` +
+        groups.map(g => `<option value="${esc(g)}" ${validG === g ? 'selected' : ''}>${esc(g)}</option>`).join('');
+    }
+    const prevEx = row.querySelector('select[name="pr-nome"]')?.value || '';
+    populateProtoExerciseSelect(row, tipo, esporte, validG, validG ? prevEx : '');
+  });
 }
 
 function openProtocolDialog(pr = null) {
   const f = $('#protocol-form');
   if (!f) return;
   f.reset();
-  const dl = $('#catalog-exercises-list');
-  if (dl) {
-    dl.innerHTML = catalogExercises.map(c => `<option value="${esc(c.nome)}">${esc(c.grupo_muscular)}</option>`).join('');
+  const sortedSports = sortSports(sportsList);
+  const espSel = $('#proto-esporte');
+  if (espSel) {
+    espSel.innerHTML = '<option value="">— Selecione o esporte —</option>' +
+      sortedSports.map(sp => `<option value="${esc(sp.nome)}" ${pr?.esporte === sp.nome ? 'selected' : ''}>${esc(sp.nome)}</option>`).join('');
   }
   $('#protocol-dialog-title').textContent = pr ? 'Editar protocolo de treino' : 'Novo protocolo de treino';
   f.pid.value = pr?.id || '';
+  f.tipo.value = pr?.tipo === 'esportivo' ? 'esportivo' : 'fisico';
+  if (f.esporte) f.esporte.value = pr?.esporte || '';
   f.nome.value = pr?.nome || '';
   f.foco.value = pr?.foco || '';
   f.descricao.value = pr?.descricao || '';
+  const espWrap = $('#proto-esporte-wrap');
+  if (espWrap) espWrap.style.display = f.tipo.value === 'esportivo' ? '' : 'none';
+  if (espSel) espSel.required = f.tipo.value === 'esportivo';
+
   $('#proto-rows').innerHTML = '';
   (pr?.exercicios?.length ? pr.exercicios : [undefined]).forEach(e => addProtoRow(e));
   $('#protocol-dialog').showModal();
@@ -5197,38 +5349,63 @@ const FORMS = {
   'protocol': async f => {
     if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode salvar protocolos.');
     const pid = (f.pid.value || '').trim();
+    const tipo = f.tipo?.value === 'esportivo' ? 'esportivo' : 'fisico';
+    const esporte = tipo === 'esportivo' ? (f.esporte?.value || '').trim() : '';
     const nome = (f.nome.value || '').trim();
     const foco = (f.foco.value || '').trim();
     const descricao = (f.descricao.value || '').trim();
     if (!nome) return toast('Informe o nome do protocolo.');
+    if (tipo === 'esportivo' && !esporte) return toast('Selecione o esporte deste protocolo.');
 
-    const exercicios = $$('.ex-row', f).map(r => ({
-      nome: r.querySelector('[name="pr-nome"]').value.trim(),
-      series: Math.max(1, +r.querySelector('[name="pr-series"]').value || 1),
-      reps: r.querySelector('[name="pr-reps"]').value.trim() || '10-12',
-    })).filter(e => e.nome);
+    const allowedPool = getCatalogPool(tipo, esporte);
+    const allowedNames = new Set(allowedPool.map(x => String(x.nome || '').trim().toLowerCase()));
+
+    const exercicios = $$('.proto-row', f).map(r => {
+      const grupo_muscular = (r.querySelector('[name="pr-grupo"]')?.value || '').trim();
+      const exNome = (r.querySelector('[name="pr-nome"]')?.value || '').trim();
+      return {
+        grupo_muscular,
+        nome: exNome,
+        series: Math.max(1, +r.querySelector('[name="pr-series"]').value || 1),
+        reps: r.querySelector('[name="pr-reps"]').value.trim() || '10-12',
+      };
+    }).filter(e => e.nome && allowedNames.has(e.nome.toLowerCase()));
+
+    if (!exercicios.length) {
+      return toast('Selecione pelo menos um exercício cadastrado no banco de dados.');
+    }
 
     const existing = pid ? workoutProtocols.find(p => String(p.id) === pid) : null;
     let savedId = existing?.id || uid();
 
     if (sb && currentUserId && String(currentUserId).length > 10) {
+      const baseData = { nome, foco, descricao, exercicios };
+      const fullData = { ...baseData, tipo, esporte };
       try {
         if (existing && String(existing.id).length > 10) {
-          await sb.from('workout_protocols').update({ nome, foco, descricao, exercicios }).eq('id', existing.id);
+          const { error } = await sb.from('workout_protocols').update(fullData).eq('id', existing.id);
+          if (error && /column|schema cache/i.test(error.message || '')) {
+            await sb.from('workout_protocols').update(baseData).eq('id', existing.id);
+          }
         } else {
-          const { data: row } = await sb.from('workout_protocols').insert({
+          const { data: row, error } = await sb.from('workout_protocols').insert({
             trainer_id: currentUserId,
-            nome,
-            foco,
-            descricao,
-            exercicios,
+            ...fullData,
           }).select().single();
-          if (row?.id) savedId = row.id;
+          if (error && /column|schema cache/i.test(error.message || '')) {
+            const { data: fb } = await sb.from('workout_protocols').insert({
+              trainer_id: currentUserId,
+              ...baseData,
+            }).select().single();
+            if (fb?.id) savedId = fb.id;
+          } else if (row?.id) {
+            savedId = row.id;
+          }
         }
       } catch (e) { /* salva local */ }
     }
 
-    const obj = { id: savedId, trainer_id: existing?.trainer_id || currentUserId, nome, foco, descricao, exercicios };
+    const obj = { id: savedId, trainer_id: existing?.trainer_id || currentUserId, tipo, esporte, nome, foco, descricao, exercicios };
     const nextList = existing
       ? workoutProtocols.map(p => (String(p.id) === String(existing.id) ? obj : p))
       : [obj, ...workoutProtocols];
@@ -5569,9 +5746,13 @@ const FORMS = {
 
   'admin-catalog': async f => {
     if (S.profile.role !== 'admin') return toast('Permissão negada.');
+    const tipo = f.tipo?.value === 'esportivo' ? 'esportivo' : 'fisico';
+    const esporte = tipo === 'esportivo' ? (f.esporte?.value || '').trim() : '';
     const item = {
       id: uid(),
       nome: f.nome.value.trim(),
+      tipo,
+      esporte,
       grupo_muscular: f.grupo_muscular.value,
       equipamento: f.equipamento.value.trim() || 'Livre',
       nivel: f.nivel.value || 'intermediario',
@@ -5580,24 +5761,34 @@ const FORMS = {
       ativo_ia: true,
     };
     if (sb && currentUserId) {
+      const baseInsert = {
+        nome: item.nome,
+        grupo_muscular: item.grupo_muscular,
+        equipamento: item.equipamento,
+        nivel: item.nivel,
+        media_url: item.media_url,
+        instrucoes: item.instrucoes,
+        ativo_ia: true,
+        created_by: currentUserId,
+      };
       try {
         const { data, error } = await sb.from('exercises_catalog').insert({
-          nome: item.nome,
-          grupo_muscular: item.grupo_muscular,
-          equipamento: item.equipamento,
-          nivel: item.nivel,
-          media_url: item.media_url,
-          instrucoes: item.instrucoes,
-          ativo_ia: true,
-          created_by: currentUserId,
+          ...baseInsert,
+          tipo: item.tipo,
+          esporte: item.esporte,
         }).select().single();
-        if (!error && data) item.id = data.id;
+        if (error && /column|schema cache/i.test(error.message || '')) {
+          const { data: fb } = await sb.from('exercises_catalog').insert(baseInsert).select().single();
+          if (fb?.id) item.id = fb.id;
+        } else if (data?.id) {
+          item.id = data.id;
+        }
       } catch (e) { /* salva local */ }
     }
     saveLocalCatalog([item, ...catalogExercises]);
     f.reset();
     render();
-    toast(`"${item.nome}" adicionado ao Catálogo IA`);
+    toast(`"${item.nome}" adicionado ao banco de exercícios`);
   },
 
   'admin-ai-settings': async f => {
@@ -5628,12 +5819,6 @@ const FORMS = {
     const exState = activeExecution;
     if (exState.phase !== 'running' || !exState.startedAt) {
       return toast('Comece o treino primeiro para iniciar o cronômetro.');
-    }
-    if (!exState.startPhotoUrl) {
-      return toast('A foto de início do treino é obrigatória.');
-    }
-    if (!exState.endPhotoUrl) {
-      return toast('Envie a foto final obrigatória para fechar o treino.');
     }
 
     const endedAt = Date.now();
@@ -6110,7 +6295,21 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('change', async e => {
-  // 0. Fotos obrigatórias de início e fim de treino
+  // 0a. Protocolo de Treino: filtro dinâmico por Tipo / Esporte / Grupo Muscular -> Exercícios do banco
+  if (e.target.id === 'proto-tipo' || e.target.id === 'proto-esporte') {
+    refreshProtoDialogRows();
+    return;
+  }
+  if (e.target.matches('select[name="pr-grupo"]')) {
+    const row = e.target.closest('.proto-row');
+    const f = $('#protocol-form');
+    if (row && f) {
+      populateProtoExerciseSelect(row, f.tipo?.value || 'fisico', f.esporte?.value || '', e.target.value, '');
+    }
+    return;
+  }
+
+  // 0. Fotos de treino (caso existam)
   if (e.target.id === 'exec-start-photo-input') {
     const file = e.target.files?.[0];
     if (!file || !activeExecution) return;

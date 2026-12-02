@@ -547,6 +547,26 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
 .ex-head { font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 4px; }
 .ex-rows { display: grid; gap: 8px; max-height: 42vh; overflow-y: auto; }
 .ex-row input { padding: 8px 10px; }
+.proto-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 72px 86px 32px;
+  gap: 8px;
+  align-items: center;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.proto-row select, .proto-row input { padding: 8px 9px; font-size: .84rem; }
+@media (max-width: 600px) {
+  .proto-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+  }
+  .proto-row select[name="pr-grupo"],
+  .proto-row select[name="pr-nome"] {
+    grid-column: 1 / -1;
+  }
+}
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 
 .toast {
