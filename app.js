@@ -311,6 +311,129 @@ function getCatalogExercisesByGroup(tipo = 'fisico', esporte = '', grupo = '') {
     .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' }));
 }
 
+let editingCatalogId = null;
+
+function extractYouTubeId(rawUrl) {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  const m = s.match(/(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i);
+  return m ? m[1] : '';
+}
+
+function renderExerciseMediaFallback(message = 'Demonstração indisponível') {
+  return `<div class="emp-fallback" role="img" aria-label="${esc(message)}">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg>
+    <span>${esc(message)}</span>
+  </div>`;
+}
+
+window.handleExerciseMediaError = function handleExerciseMediaError(el) {
+  const box = el?.closest?.('.emp-box');
+  if (!box) return;
+  box.classList.remove('emp-16x9');
+  box.innerHTML = renderExerciseMediaFallback('Demonstração indisponível');
+};
+
+/**
+ * Componente reutilizável ExerciseMediaPlayer
+ * Detecta automaticamente YouTube (watch/youtu.be/shorts/embed), vídeos diretos (.mp4/.webm/.ogg)
+ * e imagens/GIFs (.gif/.webp/.png/.jpg), com fallback limpo em caso de URL vazia ou erro.
+ */
+function ExerciseMediaPlayer(url, title = 'Demonstração do exercício') {
+  const cleanUrl = String(url || '').trim();
+  const safeTitle = String(title || 'Demonstração do exercício').trim();
+
+  if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) {
+    return `<div class="emp-box">${renderExerciseMediaFallback('Demonstração indisponível')}</div>`;
+  }
+
+  // A) Links do YouTube (watch?v=, youtu.be/, shorts/, embed/)
+  const ytId = extractYouTubeId(cleanUrl);
+  if (ytId) {
+    const embedUrl = `https://www.youtube.com/embed/${ytId}?rel=0&modestbranding=1&playsinline=1`;
+    return `<div class="emp-box emp-16x9">
+      <iframe
+        class="emp-iframe"
+        src="${esc(embedUrl)}"
+        title="${esc(safeTitle)}"
+        frameborder="0"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+        allowfullscreen
+        loading="lazy"
+      ></iframe>
+    </div>`;
+  }
+
+  // B) Vídeos diretos (.mp4, .webm, .ogg, .mov, .m4v — inclusive Supabase Storage e Pexels)
+  if (/\.(mp4|webm|ogg|mov|m4v)(?:$|[?#])/i.test(cleanUrl)) {
+    return `<div class="emp-box">
+      <video
+        class="emp-video"
+        src="${esc(cleanUrl)}"
+        aria-label="${esc(safeTitle)}"
+        autoplay
+        loop
+        muted
+        playsinline
+        preload="metadata"
+        onerror="window.handleExerciseMediaError(this)"
+      ></video>
+    </div>`;
+  }
+
+  // C) Imagens e GIFs animados (.gif, .webp, .png, .jpg, .jpeg, .avif, .svg ou URL de imagem direta)
+  return `<div class="emp-box">
+    <img
+      class="emp-img"
+      src="${esc(cleanUrl)}"
+      alt="${esc(safeTitle)}"
+      loading="lazy"
+      onerror="window.handleExerciseMediaError(this)"
+    />
+  </div>`;
+}
+
+function findCatalogExerciseByName(name) {
+  const target = String(name || '').trim().toLowerCase();
+  if (!target) return null;
+  return (catalogExercises || []).find(ex => String(ex.nome || '').trim().toLowerCase() === target) || null;
+}
+
+function openExerciseMediaModal({ nome = '', media_url = '', instrucoes = '', observacoes = '', grupo_muscular = '', equipamento = '' } = {}) {
+  const dlg = $('#exercise-media-dialog');
+  const content = $('#exercise-media-dialog-content');
+  if (!dlg || !content) return;
+
+  const cat = findCatalogExerciseByName(nome);
+  const resolvedUrl = media_url || cat?.media_url || '';
+  const resolvedGroup = grupo_muscular || cat?.grupo_muscular || '';
+  const resolvedEquip = equipamento || cat?.equipamento || '';
+  const resolvedInstr = instrucoes || cat?.instrucoes || '';
+
+  content.innerHTML = `
+    <div style="display:grid;gap:12px">
+      <div>
+        <h2 style="margin:0 0 6px">${esc(nome || 'Detalhes do exercício')}</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${resolvedGroup ? `<span class="role-chip user">${esc(resolvedGroup)}</span>` : ''}
+          ${resolvedEquip ? `<span class="role-chip">${esc(resolvedEquip)}</span>` : ''}
+        </div>
+      </div>
+      ${ExerciseMediaPlayer(resolvedUrl, nome || 'Demonstração do exercício')}
+      ${resolvedInstr ? `
+        <div style="padding:10px 12px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line)">
+          <div class="eyebrow" style="margin:0 0 4px">Instruções de execução</div>
+          <p class="note" style="margin:0;color:var(--text)">${esc(resolvedInstr)}</p>
+        </div>` : ''}
+      ${observacoes ? `
+        <div style="padding:10px 12px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line)">
+          <div class="eyebrow" style="margin:0 0 4px;color:var(--lime)">Observações do Personal</div>
+          <p class="note" style="margin:0;color:var(--text)">${esc(observacoes)}</p>
+        </div>` : ''}
+    </div>`;
+  dlg.showModal();
+}
+
 const PROTO_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 function protocolDayLetter(idx) {
@@ -2159,29 +2282,37 @@ function renderAdminCatalog() {
     'Peito', 'Costas', 'Pernas', 'Ombros', 'Bíceps', 'Tríceps', 'Abdômen', 'Glúteos', 'Cardio / Full Body',
     'Finalização', 'Passe', 'Drible / Condução', 'Defesa / Marcação', 'Agilidade / Velocidade', 'Tático / Coletivo', 'Mobilidade / Aquecimento',
   ];
+  const editingEx = editingCatalogId
+    ? catalogExercises.find(x => String(x.id) === String(editingCatalogId)) || null
+    : null;
+  const activeGroups = editingEx?.grupo_muscular && !groups.includes(editingEx.grupo_muscular)
+    ? [editingEx.grupo_muscular, ...groups]
+    : groups;
+
   return `
   <div class="grid-2">
     <div class="card">
-      <h2>${ICON.plus} Cadastrar Exercício no Catálogo Base</h2>
-      <p class="sub">Estes exercícios ficam disponíveis no banco para montar protocolos de treino (físicos e esportivos).</p>
+      <h2>${ICON.plus} ${editingEx ? `Editar Exercício: ${esc(editingEx.nome)}` : 'Cadastrar Exercício no Catálogo Base'}</h2>
+      <p class="sub">Estes exercícios ficam disponíveis no banco para montar protocolos e treinos. Cole um link do YouTube, vídeo (.mp4/.webm) ou GIF para pré-visualizar ao vivo.</p>
       <form class="form" data-form="admin-catalog">
+        <input type="hidden" name="cid" value="${esc(editingEx?.id || '')}" />
         <label class="field">
           <span>Nome do exercício *</span>
-          <input name="nome" required placeholder="Ex.: Supino Reto com Barra ou Arremesso em Movimento" />
+          <input name="nome" required value="${esc(editingEx?.nome || '')}" placeholder="Ex.: Supino Reto com Barra ou Arremesso em Movimento" />
         </label>
         <div class="row-2">
           <label class="field">
             <span>Tipo *</span>
             <select name="tipo" required>
-              <option value="fisico">Treino Físico</option>
-              <option value="esportivo">Treino Esportivo</option>
+              <option value="fisico" ${(editingEx?.tipo || 'fisico') !== 'esportivo' ? 'selected' : ''}>Treino Físico</option>
+              <option value="esportivo" ${editingEx?.tipo === 'esportivo' ? 'selected' : ''}>Treino Esportivo</option>
             </select>
           </label>
           <label class="field">
             <span>Esporte (para Esportivo)</span>
             <select name="esporte">
               <option value="">— Geral / Não se aplica —</option>
-              ${sortedSports.map(sp => `<option value="${esc(sp.nome)}">${esc(sp.nome)}</option>`).join('')}
+              ${sortedSports.map(sp => `<option value="${esc(sp.nome)}" ${editingEx?.esporte === sp.nome ? 'selected' : ''}>${esc(sp.nome)}</option>`).join('')}
             </select>
           </label>
         </div>
@@ -2189,48 +2320,60 @@ function renderAdminCatalog() {
           <label class="field">
             <span>Grupo muscular / Categoria *</span>
             <select name="grupo_muscular" required>
-              ${groups.map(g => `<option value="${g}">${g}</option>`).join('')}
+              ${activeGroups.map(g => `<option value="${esc(g)}" ${editingEx?.grupo_muscular === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}
             </select>
           </label>
           <label class="field">
             <span>Equipamento *</span>
-            <input name="equipamento" required placeholder="Ex.: Barra / Halteres / Quadra" />
+            <input name="equipamento" required value="${esc(editingEx?.equipamento || '')}" placeholder="Ex.: Barra / Halteres / Quadra" />
           </label>
         </div>
         <div class="row-2">
           <label class="field">
             <span>Nível</span>
             <select name="nivel">
-              <option value="iniciante">Iniciante</option>
-              <option value="intermediario" selected>Intermediário</option>
-              <option value="avancado">Avançado</option>
+              <option value="iniciante" ${editingEx?.nivel === 'iniciante' ? 'selected' : ''}>Iniciante</option>
+              <option value="intermediario" ${(!editingEx || editingEx.nivel === 'intermediario') ? 'selected' : ''}>Intermediário</option>
+              <option value="avancado" ${editingEx?.nivel === 'avancado' ? 'selected' : ''}>Avançado</option>
             </select>
           </label>
           <label class="field">
-            <span>URL de Mídia / Vídeo / GIF (opcional)</span>
-            <input name="media_url" type="url" placeholder="https://exemplo.com/execucao.gif" />
+            <span>URL de Mídia / YouTube / Vídeo / GIF (opcional)</span>
+            <input name="media_url" id="admin-media-url-input" type="url" value="${esc(editingEx?.media_url || '')}" placeholder="YouTube, .mp4, .webm ou .gif" />
           </label>
+        </div>
+        <div class="emp-preview-wrap">
+          <span class="emp-preview-label">Pré-visualização ao vivo</span>
+          <div id="admin-media-preview">
+            ${ExerciseMediaPlayer(editingEx?.media_url || '', editingEx?.nome || 'Pré-visualização do exercício')}
+          </div>
         </div>
         <label class="field">
           <span>Instruções biomecânicas (opcional)</span>
-          <input name="instrucoes" placeholder="Ex.: Manter escápulas retraídas e controlar a descida." />
+          <input name="instrucoes" value="${esc(editingEx?.instrucoes || '')}" placeholder="Ex.: Manter escápulas retraídas e controlar a descida." />
         </label>
-        <button type="submit" class="btn primary">${ICON.plus}<span>Salvar no Catálogo</span></button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="btn primary">${ICON.check}<span>${editingEx ? 'Atualizar Exercício' : 'Salvar no Catálogo'}</span></button>
+          ${editingEx ? '<button type="button" class="btn ghost" data-action="cancel-edit-catalog">Cancelar edição</button>' : ''}
+        </div>
       </form>
     </div>
 
     <div class="card">
       <h2>Exercícios Cadastrados (${catalogExercises.length})</h2>
       <p class="sub">Disponíveis para protocolos físicos e esportivos filtrados por grupo.</p>
-      <ul class="list" style="max-height:460px;overflow-y:auto">
+      <ul class="list" style="max-height:520px;overflow-y:auto">
         ${catalogExercises.length ? catalogExercises.map(ex => `
-          <li class="item">
+          <li class="item" style="grid-template-columns:minmax(0,1fr) auto">
             <div>
               <div class="t">${esc(ex.nome)} <span class="role-chip ${ex.tipo === 'esportivo' ? 'trainer' : ''}">${ex.tipo === 'esportivo' ? esc(ex.esporte || 'Esportivo') : 'Físico'}</span></div>
-              <div class="m"><b class="c-lime">${esc(ex.grupo_muscular)}</b> · ${esc(ex.equipamento || 'Livre')} · ${esc(ex.nivel || 'intermediario')} ${ex.media_url ? `· <a href="${esc(ex.media_url)}" target="_blank" rel="noopener" class="c-water">Ver mídia</a>` : ''}</div>
+              <div class="m"><b class="c-lime">${esc(ex.grupo_muscular)}</b> · ${esc(ex.equipamento || 'Livre')} · ${esc(ex.nivel || 'intermediario')}</div>
             </div>
-            <span class="role-chip user">Ativo</span>
-            ${del('del-catalog-exercise', ex.id)}
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
+              ${ex.media_url ? `<button type="button" class="btn ghost small" data-action="open-exercise-media" data-ex-name="${esc(ex.nome)}" data-media-url="${esc(ex.media_url)}" data-instrucoes="${esc(ex.instrucoes || '')}" data-grupo="${esc(ex.grupo_muscular || '')}" data-equip="${esc(ex.equipamento || '')}">Mídia</button>` : ''}
+              <button type="button" class="btn ghost small" data-action="edit-catalog-exercise" data-id="${esc(ex.id)}">Editar</button>
+              ${del('del-catalog-exercise', ex.id)}
+            </div>
           </li>
         `).join('') : '<p class="empty">Nenhum exercício no catálogo.</p>'}
       </ul>
@@ -3349,7 +3492,13 @@ function renderExecutionView() {
               <div class="exec-ex-title">${exIdx + 1}. ${esc(item.nome)}</div>
               ${item.observacoes ? `<div class="m" style="margin-top:3px;color:var(--muted)">Obs.: ${esc(item.observacoes)}</div>` : ''}
             </div>
-            <div class="exec-ex-meta">${exSets.length} ${exSets.length === 1 ? 'série' : 'séries'}${item.reps ? ` · Meta: ${esc(item.reps)}` : ''}</div>
+            <div class="exec-ex-actions">
+              <div class="exec-ex-meta">${exSets.length} ${exSets.length === 1 ? 'série' : 'séries'}${item.reps ? ` · Meta: ${esc(item.reps)}` : ''}</div>
+              <button type="button" class="exec-ex-media-btn" data-action="open-exercise-media" data-ex-name="${esc(item.nome)}" data-ex-obs="${esc(item.observacoes || '')}" title="Ver execução do exercício">
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                <span>Ver execução</span>
+              </button>
+            </div>
           </div>
           <div class="sets-table-head">
             <span>Série</span>
@@ -3378,7 +3527,13 @@ function renderExecutionView() {
                   <div class="m">${it.series} ${Number(it.series) === 1 ? 'bloco' : 'blocos'}${it.reps ? ` · Meta: ${esc(it.reps)}` : ''}</div>
                   ${it.observacoes ? `<div class="m" style="margin-top:3px;color:var(--muted)">Obs.: ${esc(it.observacoes)}</div>` : ''}
                 </div>
-                <button type="button" class="set-check ${it.done ? 'done' : ''}" style="${it.done ? 'background:var(--lime);color:var(--lime-ink)' : ''}" data-action="toggle-item-done" data-id="${idx}" title="Marcar concluído">${ICON.check}</button>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <button type="button" class="exec-ex-media-btn" data-action="open-exercise-media" data-ex-name="${esc(it.nome)}" data-ex-obs="${esc(it.observacoes || '')}" title="Ver demonstração">
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+                    <span>Ver</span>
+                  </button>
+                  <button type="button" class="set-check ${it.done ? 'done' : ''}" style="${it.done ? 'background:var(--lime);color:var(--lime-ink)' : ''}" data-action="toggle-item-done" data-id="${idx}" title="Marcar concluído">${ICON.check}</button>
+                </div>
               </div>
             `).join('')}
           </div>` : '<p class="empty" style="padding:8px 0">Execute o treino conforme orientação do treinador.</p>'}
@@ -4883,6 +5038,34 @@ const ACTIONS = {
     render();
     toast('Dados atualizados');
   },
+  'open-exercise-media': (id, btn) => {
+    openExerciseMediaModal({
+      nome: btn?.dataset?.exName || '',
+      media_url: btn?.dataset?.mediaUrl || '',
+      instrucoes: btn?.dataset?.instrucoes || '',
+      observacoes: btn?.dataset?.exObs || '',
+      grupo_muscular: btn?.dataset?.grupo || '',
+      equipamento: btn?.dataset?.equip || '',
+    });
+  },
+  'close-exercise-media': () => {
+    const dlg = $('#exercise-media-dialog');
+    if (dlg) {
+      dlg.close();
+      const content = $('#exercise-media-dialog-content');
+      if (content) content.innerHTML = '';
+    }
+  },
+  'edit-catalog-exercise': id => {
+    if (S.profile.role !== 'admin') return toast('Permissão negada.');
+    editingCatalogId = id || null;
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  },
+  'cancel-edit-catalog': () => {
+    editingCatalogId = null;
+    render();
+  },
   'del-catalog-exercise': async id => {
     if (sb) {
       try { await sb.from('exercises_catalog').delete().eq('id', id); } catch (e) { /* ignora */ }
@@ -6024,10 +6207,12 @@ const FORMS = {
 
   'admin-catalog': async f => {
     if (S.profile.role !== 'admin') return toast('Permissão negada.');
+    const cid = (f.cid?.value || '').trim();
+    const existing = cid ? catalogExercises.find(x => String(x.id) === cid) : null;
     const tipo = f.tipo?.value === 'esportivo' ? 'esportivo' : 'fisico';
     const esporte = tipo === 'esportivo' ? (f.esporte?.value || '').trim() : '';
     const item = {
-      id: uid(),
+      id: existing?.id || uid(),
       nome: f.nome.value.trim(),
       tipo,
       esporte,
@@ -6039,7 +6224,7 @@ const FORMS = {
       ativo_ia: true,
     };
     if (sb && currentUserId) {
-      const baseInsert = {
+      const baseData = {
         nome: item.nome,
         grupo_muscular: item.grupo_muscular,
         equipamento: item.equipamento,
@@ -6047,26 +6232,39 @@ const FORMS = {
         media_url: item.media_url,
         instrucoes: item.instrucoes,
         ativo_ia: true,
-        created_by: currentUserId,
       };
+      const fullData = { ...baseData, tipo: item.tipo, esporte: item.esporte };
       try {
-        const { data, error } = await sb.from('exercises_catalog').insert({
-          ...baseInsert,
-          tipo: item.tipo,
-          esporte: item.esporte,
-        }).select().single();
-        if (error && /column|schema cache/i.test(error.message || '')) {
-          const { data: fb } = await sb.from('exercises_catalog').insert(baseInsert).select().single();
-          if (fb?.id) item.id = fb.id;
-        } else if (data?.id) {
-          item.id = data.id;
+        if (existing && String(existing.id).length > 10) {
+          const { error } = await sb.from('exercises_catalog').update(fullData).eq('id', existing.id);
+          if (error && /column|schema cache/i.test(error.message || '')) {
+            await sb.from('exercises_catalog').update(baseData).eq('id', existing.id);
+          }
+        } else {
+          const { data, error } = await sb.from('exercises_catalog').insert({
+            ...fullData,
+            created_by: currentUserId,
+          }).select().single();
+          if (error && /column|schema cache/i.test(error.message || '')) {
+            const { data: fb } = await sb.from('exercises_catalog').insert({
+              ...baseData,
+              created_by: currentUserId,
+            }).select().single();
+            if (fb?.id) item.id = fb.id;
+          } else if (data?.id) {
+            item.id = data.id;
+          }
         }
       } catch (e) { /* salva local */ }
     }
-    saveLocalCatalog([item, ...catalogExercises]);
+    const nextList = existing
+      ? catalogExercises.map(x => (String(x.id) === String(existing.id) ? item : x))
+      : [item, ...catalogExercises];
+    saveLocalCatalog(nextList);
+    editingCatalogId = null;
     f.reset();
     render();
-    toast(`"${item.nome}" adicionado ao banco de exercícios`);
+    toast(existing ? `"${item.nome}" atualizado no banco de exercícios` : `"${item.nome}" adicionado ao banco de exercícios`);
   },
 
   'admin-ai-settings': async f => {
@@ -6558,11 +6756,31 @@ document.addEventListener('click', e => {
     e.target.close();
     return;
   }
+  if (e.target.id === 'exercise-media-dialog' && e.target.open) {
+    e.target.close();
+    const content = $('#exercise-media-dialog-content');
+    if (content) content.innerHTML = '';
+    return;
+  }
   const btn = e.target.closest('[data-action]');
   if (!btn) return;
   if (btn.tagName === 'SELECT' || btn.tagName === 'INPUT') return;
   const fn = ACTIONS[btn.dataset.action];
   if (fn) { e.preventDefault(); fn(btn.dataset.id, btn); }
+});
+
+let adminMediaPreviewTimer = null;
+document.addEventListener('input', e => {
+  if (e.target.id === 'admin-media-url-input') {
+    const url = e.target.value;
+    const form = e.target.closest('form');
+    const title = form?.querySelector('[name="nome"]')?.value?.trim() || 'Pré-visualização do exercício';
+    clearTimeout(adminMediaPreviewTimer);
+    adminMediaPreviewTimer = setTimeout(() => {
+      const preview = $('#admin-media-preview');
+      if (preview) preview.innerHTML = ExerciseMediaPlayer(url, title);
+    }, 250);
+  }
 });
 
 document.addEventListener('change', async e => {
