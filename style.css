@@ -547,6 +547,37 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
 .ex-head { font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 4px; }
 .ex-rows { display: grid; gap: 8px; max-height: 42vh; overflow-y: auto; }
 .ex-row input { padding: 8px 10px; }
+.ex-row .ex-row-obs { grid-column: 1 / -1; font-size: .8rem; color: var(--text); }
+.proto-days { display: grid; gap: 12px; max-height: 48vh; overflow-y: auto; padding-right: 2px; }
+.proto-day-card {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.proto-day-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 32px;
+  gap: 8px;
+  align-items: center;
+}
+.proto-day-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 78px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--lime) 18%, transparent);
+  color: var(--lime);
+  font-size: .76rem;
+  font-weight: 700;
+  letter-spacing: .03em;
+}
+.proto-day-head input { padding: 7px 9px; font-size: .84rem; }
+.proto-day-rows { display: grid; gap: 8px; }
 .proto-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 72px 86px 32px;
@@ -558,12 +589,21 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .proto-row select, .proto-row input { padding: 8px 9px; font-size: .84rem; }
+.proto-row .proto-row-obs { grid-column: 1 / -1; font-size: .8rem; }
 @media (max-width: 600px) {
+  .proto-day-head {
+    grid-template-columns: auto minmax(0, 1fr) 32px;
+  }
+  .proto-day-head input[name="day-foco"] {
+    grid-column: 1 / -1;
+  }
   .proto-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
   }
   .proto-row select[name="pr-grupo"],
-  .proto-row select[name="pr-nome"] {
+  .proto-row select[name="pr-nome"],
+  .proto-row select[name="ex-grupo"],
+  .proto-row select[name="ex-nome"] {
     grid-column: 1 / -1;
   }
 }

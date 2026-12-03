@@ -311,10 +311,77 @@ function getCatalogExercisesByGroup(tipo = 'fisico', esporte = '', grupo = '') {
     .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' }));
 }
 
+const PROTO_LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+function protocolDayLetter(idx) {
+  return PROTO_LETTERS[idx] || String(idx + 1);
+}
+
+function normalizeProtocolTreinos(pr) {
+  if (!pr) return [];
+  let raw = null;
+  if (Array.isArray(pr.treinos) && pr.treinos.length) {
+    raw = pr.treinos;
+  } else if (pr.exercicios && !Array.isArray(pr.exercicios) && Array.isArray(pr.exercicios.treinos)) {
+    raw = pr.exercicios.treinos;
+  } else if (Array.isArray(pr.exercicios) && pr.exercicios.length) {
+    raw = [{
+      letra: 'A',
+      nome: 'Treino A',
+      foco: pr.foco || '',
+      exercicios: pr.exercicios,
+    }];
+  }
+  if (!raw || !raw.length) return [];
+  return raw.map((t, idx) => {
+    const letra = String(t.letra || protocolDayLetter(idx)).trim().toUpperCase();
+    return {
+      letra,
+      nome: String(t.nome || `Treino ${letra}`).trim(),
+      foco: String(t.foco || '').trim(),
+      exercicios: Array.isArray(t.exercicios) ? t.exercicios.map(ex => ({
+        grupo_muscular: String(ex.grupo_muscular || '').trim(),
+        nome: String(ex.nome || '').trim(),
+        series: Math.max(1, Number(ex.series) || 3),
+        reps: String(ex.reps || '10-12').trim(),
+        observacoes: String(ex.observacoes || '').trim(),
+      })).filter(ex => ex.nome) : [],
+    };
+  }).filter(t => t.exercicios.length > 0);
+}
+
+async function insertWorkoutExercisesSafe(workoutId, exercicios) {
+  if (!sb || !workoutId || !exercicios.length) return;
+  const fullPayload = exercicios.map((ex, idx) => ({
+    workout_id: workoutId,
+    nome: ex.nome,
+    series: ex.series,
+    reps: ex.reps,
+    carga: ex.carga || '',
+    observacoes: ex.observacoes || '',
+    ordem: idx + 1,
+  }));
+  const { error } = await sb.from('workout_exercises').insert(fullPayload);
+  if (error && /column|schema cache/i.test(error.message || '')) {
+    const basePayload = exercicios.map((ex, idx) => ({
+      workout_id: workoutId,
+      nome: ex.nome,
+      series: ex.series,
+      reps: ex.reps,
+      carga: ex.carga || '',
+      ordem: idx + 1,
+    }));
+    await sb.from('workout_exercises').insert(basePayload);
+  }
+}
+
 async function applyProtocolToStudent(protocolId, studentId) {
   const proto = workoutProtocols.find(p => String(p.id) === String(protocolId));
   if (!proto) return toast('Protocolo não encontrado.');
   if (!studentId) return toast('Selecione para quem aplicar o protocolo.');
+
+  const treinos = normalizeProtocolTreinos(proto);
+  if (!treinos.length) return toast('Este protocolo não possui treinos cadastrados.');
 
   const isSelf = studentId === '__self__' || (currentUserId && String(studentId) === String(currentUserId));
   const resolvedUserId = isSelf ? (currentUserId || '') : String(studentId);
@@ -323,39 +390,44 @@ async function applyProtocolToStudent(protocolId, studentId) {
 
   if (isSport) {
     const targetList = isSelf ? (S.sportWorkouts ||= []) : (studentSportWorkoutsMap[String(studentId)] ||= []);
-    const itens = (proto.exercicios || []).map(ex => ({
-      nome: ex.nome,
-      grupo_muscular: ex.grupo_muscular || '',
-      series: Math.max(1, Number(ex.series) || 3),
-      reps: String(ex.reps || '10 min'),
-    }));
-    const newSw = {
-      id: uid(),
-      user_id: resolvedUserId || null,
-      trainer_id: isSelf ? null : (currentUserId || null),
-      esporte: proto.esporte || (isSelf ? (S.profile.esporte || '') : (stProfile?.esporte || '')),
-      nome: proto.nome,
-      foco: proto.foco || '',
-      descricao: proto.descricao || '',
-      itens,
-    };
-    if (sb && resolvedUserId && String(resolvedUserId).length > 10) {
-      try {
-        const { data: row } = await sb.from('sport_workouts').insert({
-          user_id: resolvedUserId,
-          trainer_id: isSelf ? null : (currentUserId || null),
-          esporte: newSw.esporte,
-          nome: newSw.nome,
-          foco: newSw.foco,
-          descricao: newSw.descricao,
-          itens,
-        }).select().single();
-        if (row?.id) newSw.id = row.id;
-      } catch (e) { /* salva local */ }
+    for (const tr of treinos) {
+      const itens = (tr.exercicios || []).map(ex => ({
+        nome: ex.nome,
+        grupo_muscular: ex.grupo_muscular || '',
+        series: Math.max(1, Number(ex.series) || 3),
+        reps: String(ex.reps || '10 min'),
+        observacoes: ex.observacoes || '',
+      }));
+      const newSw = {
+        id: uid(),
+        user_id: resolvedUserId || null,
+        trainer_id: isSelf ? null : (currentUserId || null),
+        esporte: proto.esporte || (isSelf ? (S.profile.esporte || '') : (stProfile?.esporte || '')),
+        nome: `${proto.nome} — ${tr.nome}`,
+        foco: tr.foco || proto.foco || '',
+        descricao: '',
+        itens,
+      };
+      if (sb && resolvedUserId && String(resolvedUserId).length > 10) {
+        try {
+          const { data: row } = await sb.from('sport_workouts').insert({
+            user_id: resolvedUserId,
+            trainer_id: isSelf ? null : (currentUserId || null),
+            esporte: newSw.esporte,
+            nome: newSw.nome,
+            foco: newSw.foco,
+            descricao: '',
+            itens,
+            ordem: targetList.length + 1,
+          }).select().single();
+          if (row?.id) newSw.id = row.id;
+        } catch (e) { /* salva local */ }
+      }
+      targetList.push(newSw);
     }
-    targetList.push(newSw);
+    const labelCount = `${treinos.length} ${treinos.length === 1 ? 'treino' : 'treinos'}`;
     if (isSelf) {
-      commit(`Protocolo esportivo "${proto.nome}" aplicado aos seus treinos`);
+      commit(`Protocolo esportivo "${proto.nome}" (${labelCount}) aplicado aos seus treinos`);
       return;
     }
     if (stProfile?.email) {
@@ -364,58 +436,52 @@ async function applyProtocolToStudent(protocolId, studentId) {
       localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
     }
     render();
-    toast(`Protocolo esportivo "${proto.nome}" aplicado para ${stProfile?.nome || 'o aluno'}`);
+    toast(`Protocolo esportivo "${proto.nome}" (${labelCount}) aplicado para ${stProfile?.nome || 'o aluno'}`);
     return;
   }
 
   const targetList = isSelf ? (S.workouts ||= []) : (studentWorkoutsMap[String(studentId)] ||= []);
-  const exercicios = (proto.exercicios || []).map(ex => ({
-    nome: ex.nome,
-    grupo_muscular: ex.grupo_muscular || '',
-    series: Math.max(1, Number(ex.series) || 3),
-    reps: String(ex.reps || '10-12'),
-    carga: '',
-  }));
+  for (const tr of treinos) {
+    const exercicios = (tr.exercicios || []).map(ex => ({
+      nome: ex.nome,
+      grupo_muscular: ex.grupo_muscular || '',
+      series: Math.max(1, Number(ex.series) || 3),
+      reps: String(ex.reps || '10-12'),
+      carga: '',
+      observacoes: ex.observacoes || '',
+    }));
 
-  const newW = {
-    id: uid(),
-    user_id: resolvedUserId || null,
-    trainer_id: isSelf ? null : (currentUserId || null),
-    nome: proto.nome,
-    foco: proto.foco || '',
-    exercicios,
-  };
+    const newW = {
+      id: uid(),
+      user_id: resolvedUserId || null,
+      trainer_id: isSelf ? null : (currentUserId || null),
+      nome: tr.nome || `${proto.nome}`,
+      foco: tr.foco || proto.foco || '',
+      exercicios,
+    };
 
-  if (sb && resolvedUserId && String(resolvedUserId).length > 10) {
-    try {
-      const { data: wRow } = await sb.from('workouts').insert({
-        user_id: resolvedUserId,
-        trainer_id: isSelf ? null : (currentUserId || null),
-        nome: newW.nome,
-        foco: newW.foco,
-        ordem: targetList.length + 1,
-      }).select().single();
-      if (wRow?.id) {
-        newW.id = wRow.id;
-        if (exercicios.length) {
-          await sb.from('workout_exercises').insert(
-            exercicios.map((ex, idx) => ({
-              workout_id: wRow.id,
-              nome: ex.nome,
-              series: ex.series,
-              reps: ex.reps,
-              carga: ex.carga,
-              ordem: idx + 1,
-            }))
-          );
+    if (sb && resolvedUserId && String(resolvedUserId).length > 10) {
+      try {
+        const { data: wRow } = await sb.from('workouts').insert({
+          user_id: resolvedUserId,
+          trainer_id: isSelf ? null : (currentUserId || null),
+          nome: newW.nome,
+          foco: newW.foco,
+          ordem: targetList.length + 1,
+        }).select().single();
+        if (wRow?.id) {
+          newW.id = wRow.id;
+          await insertWorkoutExercisesSafe(wRow.id, exercicios);
         }
-      }
-    } catch (e) { /* salva local */ }
+      } catch (e) { /* salva local */ }
+    }
+
+    targetList.push(newW);
   }
 
-  targetList.push(newW);
+  const labelCount = `${treinos.length} ${treinos.length === 1 ? 'treino' : 'treinos'}`;
   if (isSelf) {
-    commit(`Protocolo "${proto.nome}" aplicado aos seus treinos`);
+    commit(`Protocolo "${proto.nome}" (${labelCount}) aplicado aos seus treinos`);
     return;
   }
   if (stProfile?.email) {
@@ -424,7 +490,7 @@ async function applyProtocolToStudent(protocolId, studentId) {
     localStorage.setItem(userStorageKey(stProfile.email), JSON.stringify(localSt));
   }
   render();
-  toast(`Protocolo "${proto.nome}" aplicado para ${stProfile?.nome || 'o aluno'}`);
+  toast(`Protocolo "${proto.nome}" (${labelCount}) aplicado para ${stProfile?.nome || 'o aluno'}`);
 }
 
 function formatGroupSizeLabel(raw) {
@@ -1044,6 +1110,7 @@ async function fetchUserDataFromSupabase(userId, email) {
           series: Number(ex.series) || 3,
           reps: String(ex.reps || '10'),
           carga: String(ex.carga || ''),
+          observacoes: String(ex.observacoes || ''),
         })),
     }));
 
@@ -1143,7 +1210,7 @@ async function fetchAllProfilesForAdminOrTrainer() {
           esporte: pr.esporte || '',
           nome: pr.nome,
           foco: pr.foco || '',
-          descricao: pr.descricao || '',
+          treinos: normalizeProtocolTreinos(pr),
           exercicios: Array.isArray(pr.exercicios) ? pr.exercicios : [],
         })));
       }
@@ -1170,6 +1237,7 @@ async function fetchAllProfilesForAdminOrTrainer() {
                 series: Number(ex.series) || 3,
                 reps: String(ex.reps || '10'),
                 carga: String(ex.carga || ''),
+                observacoes: String(ex.observacoes || ''),
               })),
           });
         });
@@ -2337,16 +2405,18 @@ function renderProtocolos() {
 
     ${myProtocols.length ? `
       <div style="display:grid;gap:12px;margin-top:10px">
-        ${myProtocols.map(pr => `
+        ${myProtocols.map(pr => {
+          const treinos = normalizeProtocolTreinos(pr);
+          return `
           <div class="class-tab-box">
             <div class="class-tab-box-head">
               <div style="min-width:0">
                 <div class="plan-name" style="font-size:1.05rem">
                   ${esc(pr.nome)}
                   <span class="role-chip ${pr.tipo === 'esportivo' ? 'trainer' : 'user'}">${pr.tipo === 'esportivo' ? esc(pr.esporte || 'Esportivo') : 'Físico'}</span>
+                  <span class="role-chip">${treinos.length} ${treinos.length === 1 ? 'treino' : 'treinos'}</span>
                   ${pr.foco ? ` <span class="role-chip">${esc(pr.foco)}</span>` : ''}
                 </div>
-                ${pr.descricao ? `<p class="note" style="margin:4px 0 0;color:var(--muted)">${esc(pr.descricao)}</p>` : ''}
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;flex:none">
                 <button type="button" class="btn ghost small" data-action="edit-protocol" data-id="${esc(pr.id)}">Editar</button>
@@ -2354,25 +2424,34 @@ function renderProtocolos() {
               </div>
             </div>
 
-            <div style="display:grid;gap:6px">
-              ${(pr.exercicios || []).length ? pr.exercicios.map((ex, idx) => `
-                <div class="item" style="grid-template-columns:minmax(0,1fr);background:var(--surface);padding:9px 12px">
-                  <div class="t">${idx + 1}. ${esc(ex.nome)} ${ex.grupo_muscular ? `<span class="role-chip" style="margin-left:4px">${esc(ex.grupo_muscular)}</span>` : ''} <span class="m" style="margin-left:6px">${ex.series}x ${esc(ex.reps)}</span></div>
+            <div style="display:grid;gap:10px">
+              ${treinos.length ? treinos.map(tr => `
+                <div style="display:grid;gap:6px;padding:10px 12px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line)">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span class="proto-day-badge" style="min-width:auto;padding:3px 9px">${esc(tr.nome)}</span>
+                    ${tr.foco ? `<span class="m" style="color:var(--muted)">${esc(tr.foco)}</span>` : ''}
+                  </div>
+                  ${(tr.exercicios || []).map((ex, idx) => `
+                    <div class="item" style="grid-template-columns:minmax(0,1fr);background:var(--surface);padding:9px 12px">
+                      <div class="t">${idx + 1}. ${esc(ex.nome)} ${ex.grupo_muscular ? `<span class="role-chip" style="margin-left:4px">${esc(ex.grupo_muscular)}</span>` : ''} <span class="m" style="margin-left:6px">${ex.series}x ${esc(ex.reps)}</span></div>
+                      ${ex.observacoes ? `<div class="m" style="margin-top:4px;color:var(--muted)">Obs.: ${esc(ex.observacoes)}</div>` : ''}
+                    </div>
+                  `).join('')}
                 </div>
-              `).join('') : '<p class="empty" style="padding:6px 0">Sem exercícios cadastrados neste protocolo.</p>'}
+              `).join('') : '<p class="empty" style="padding:6px 0">Sem treinos cadastrados neste protocolo.</p>'}
             </div>
 
             <form data-form="apply-protocol-student" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:8px;box-shadow:0 -1px 0 var(--line)">
               <input type="hidden" name="protocol_id" value="${esc(pr.id)}" />
               <select name="student_id" required style="flex:1 1 180px;min-width:0;padding:8px 10px;font-size:.84rem">
-                <option value="">— Aplicar protocolo para... —</option>
+                <option value="">— Aplicar protocolo completo para... —</option>
                 <option value="__self__">Para mim (Meu próprio treino)</option>
                 ${myStudents.map(st => `<option value="${esc(st.id)}">${esc(st.nome || st.email)}</option>`).join('')}
               </select>
               <button type="submit" class="btn primary small">${ICON.check}<span>Aplicar protocolo</span></button>
             </form>
-          </div>
-        `).join('')}
+          </div>`;
+        }).join('')}
       </div>` : '<p class="empty">Nenhum protocolo salvo ainda. Clique em "Novo Protocolo" para montar seu primeiro modelo pronto.</p>'}
   </div>
 
@@ -3266,7 +3345,10 @@ function renderExecutionView() {
         return `
         <div class="exec-ex-card" data-ex-idx="${exIdx}">
           <div class="exec-ex-head">
-            <div class="exec-ex-title">${exIdx + 1}. ${esc(item.nome)}</div>
+            <div>
+              <div class="exec-ex-title">${exIdx + 1}. ${esc(item.nome)}</div>
+              ${item.observacoes ? `<div class="m" style="margin-top:3px;color:var(--muted)">Obs.: ${esc(item.observacoes)}</div>` : ''}
+            </div>
             <div class="exec-ex-meta">${exSets.length} ${exSets.length === 1 ? 'série' : 'séries'}${item.reps ? ` · Meta: ${esc(item.reps)}` : ''}</div>
           </div>
           <div class="sets-table-head">
@@ -3294,6 +3376,7 @@ function renderExecutionView() {
                 <div>
                   <div class="t">${idx + 1}. ${esc(it.nome)}</div>
                   <div class="m">${it.series} ${Number(it.series) === 1 ? 'bloco' : 'blocos'}${it.reps ? ` · Meta: ${esc(it.reps)}` : ''}</div>
+                  ${it.observacoes ? `<div class="m" style="margin-top:3px;color:var(--muted)">Obs.: ${esc(it.observacoes)}</div>` : ''}
                 </div>
                 <button type="button" class="set-check ${it.done ? 'done' : ''}" style="${it.done ? 'background:var(--lime);color:var(--lime-ink)' : ''}" data-action="toggle-item-done" data-id="${idx}" title="Marcar concluído">${ICON.check}</button>
               </div>
@@ -4837,7 +4920,21 @@ const ACTIONS = {
     render();
     toast(`Protocolo "${pr.nome}" excluído`);
   },
-  'add-proto-row': () => addProtoRow(),
+  'add-proto-day': () => addProtoDayCard(),
+  'del-proto-day': (id, btn) => {
+    const daysWrap = $('#proto-days');
+    const card = btn?.closest('.proto-day-card');
+    if (!daysWrap || !card) return;
+    if ($$('.proto-day-card', daysWrap).length <= 1) {
+      return toast('O protocolo precisa ter pelo menos 1 treino.');
+    }
+    card.remove();
+    reindexProtoDays();
+  },
+  'add-proto-day-row': (id, btn) => {
+    const card = btn?.closest('.proto-day-card');
+    if (card) addProtoRowToDay(card);
+  },
   'close-protocol-dialog': () => $('#protocol-dialog')?.close(),
   'prescribe-workout': (id, btn) => {
     if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode prescrever treinos.');
@@ -5175,7 +5272,7 @@ function populateWorkoutExerciseSelect(rowEl, grupo, selectedName = '') {
     items.map(it => `<option value="${esc(it.nome)}" ${String(selectedName).toLowerCase() === String(it.nome).toLowerCase() ? 'selected' : ''}>${esc(it.nome)}</option>`).join('');
 }
 
-function addExRow(e = { grupo_muscular: '', nome: '', series: '', reps: '' }) {
+function addExRow(e = { grupo_muscular: '', nome: '', series: '', reps: '', observacoes: '' }) {
   const groups = getCatalogGroups('fisico', '');
   let initGrupo = e.grupo_muscular || '';
   if (!initGrupo && e.nome) {
@@ -5193,7 +5290,8 @@ function addExRow(e = { grupo_muscular: '', nome: '', series: '', reps: '' }) {
     <select name="ex-nome" aria-label="Exercício do banco" required></select>
     <input name="ex-series" type="number" min="1" max="20" value="${esc(e.series)}" placeholder="Séries" aria-label="Quantidade de séries" required />
     <input name="ex-reps" value="${esc(e.reps)}" placeholder="Ex: 10-12" aria-label="Meta de repetições" required />
-    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover exercício">${ICON.trash}</button>`;
+    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover exercício">${ICON.trash}</button>
+    <input name="ex-obs" class="proto-row-obs" value="${esc(e.observacoes || '')}" placeholder="Observações do exercício (opcional — ex.: descanso 60s, cadência controlada)" aria-label="Observações do exercício" />`;
   $('#ex-rows').appendChild(row);
   populateWorkoutExerciseSelect(row, initGrupo, e.nome || '');
 }
@@ -5202,7 +5300,7 @@ function openWorkoutDialog(w, targetUserId = '', targetStudentName = '') {
   const f = $('#workout-form');
   f.reset();
 
-  // Lista os Protocolos físicos criados por este Personal (ou todos se Admin)
+  // Lista os Protocolos físicos criados por este Personal (agrupados por Protocolo -> Treino A/B/C...)
   const myPhysProtos = workoutProtocols.filter(p =>
     (p.tipo || 'fisico') !== 'esportivo' &&
     (S.profile.role === 'admin' || !p.trainer_id || String(p.trainer_id) === String(currentUserId))
@@ -5210,10 +5308,16 @@ function openWorkoutDialog(w, targetUserId = '', targetStudentName = '') {
   const protoWrap = $('#wf-protocol-wrap');
   const protoSel = $('#wf-protocol-select');
   if (protoWrap && protoSel) {
-    if (myPhysProtos.length) {
+    const groupsHtml = myPhysProtos.map(p => {
+      const treinos = normalizeProtocolTreinos(p);
+      if (!treinos.length) return '';
+      return `<optgroup label="${esc(p.nome)}${p.foco ? ` (${esc(p.foco)})` : ''}">` +
+        treinos.map((tr, idx) => `<option value="${esc(p.id)}::${idx}">${esc(tr.nome)}${tr.foco ? ` — ${esc(tr.foco)}` : ''}</option>`).join('') +
+        '</optgroup>';
+    }).filter(Boolean).join('');
+    if (groupsHtml) {
       protoWrap.style.display = '';
-      protoSel.innerHTML = '<option value="">— Opcional: escolher um protocolo pronto —</option>' +
-        myPhysProtos.map(p => `<option value="${esc(p.id)}">${esc(p.nome)}${p.foco ? ` (${esc(p.foco)})` : ''}</option>`).join('');
+      protoSel.innerHTML = '<option value="">— Opcional: escolher um treino de um protocolo pronto —</option>' + groupsHtml;
       protoSel.value = '';
     } else {
       protoWrap.style.display = 'none';
@@ -5234,13 +5338,14 @@ function openWorkoutDialog(w, targetUserId = '', targetStudentName = '') {
   f.nome.focus();
 }
 
-function addSwRow(item = { nome: '', series: '', reps: '' }) {
+function addSwRow(item = { nome: '', series: '', reps: '', observacoes: '' }) {
   const row = document.createElement('div');
   row.className = 'ex-row';
   row.innerHTML = `<input name="sw-nome" placeholder="Atividade / Drill" value="${esc(item.nome)}" aria-label="Atividade" required />
     <input name="sw-series" type="number" min="1" max="30" value="${esc(item.series)}" placeholder="Blocos" aria-label="Blocos" required />
     <input name="sw-reps" value="${esc(item.reps)}" placeholder="Ex: 10 min" aria-label="Meta" required />
-    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover atividade">${ICON.trash}</button>`;
+    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover atividade">${ICON.trash}</button>
+    <input name="sw-obs" class="ex-row-obs" value="${esc(item.observacoes || '')}" placeholder="Observações da atividade (opcional)" aria-label="Observações da atividade" />`;
   $('#sw-rows').appendChild(row);
   if (!item.nome) row.querySelector('input').focus();
 }
@@ -5250,7 +5355,7 @@ function openSportWorkoutDialog(sw, targetUserId = '', targetStudentName = '', d
   if (!f) return;
   f.reset();
 
-  // Lista os Protocolos esportivos criados por este Personal (ou todos se Admin)
+  // Lista os Protocolos esportivos criados por este Personal (Protocolo -> Treino A/B/C...)
   const mySportProtos = workoutProtocols.filter(p =>
     p.tipo === 'esportivo' &&
     (S.profile.role === 'admin' || !p.trainer_id || String(p.trainer_id) === String(currentUserId))
@@ -5258,10 +5363,16 @@ function openSportWorkoutDialog(sw, targetUserId = '', targetStudentName = '', d
   const swProtoWrap = $('#swf-protocol-wrap');
   const swProtoSel = $('#swf-protocol-select');
   if (swProtoWrap && swProtoSel) {
-    if (mySportProtos.length) {
+    const groupsHtml = mySportProtos.map(p => {
+      const treinos = normalizeProtocolTreinos(p);
+      if (!treinos.length) return '';
+      return `<optgroup label="${esc(p.nome)}${p.esporte ? ` · ${esc(p.esporte)}` : ''}">` +
+        treinos.map((tr, idx) => `<option value="${esc(p.id)}::${idx}">${esc(tr.nome)}${tr.foco ? ` — ${esc(tr.foco)}` : ''}</option>`).join('') +
+        '</optgroup>';
+    }).filter(Boolean).join('');
+    if (groupsHtml) {
       swProtoWrap.style.display = '';
-      swProtoSel.innerHTML = '<option value="">— Opcional: escolher um protocolo esportivo —</option>' +
-        mySportProtos.map(p => `<option value="${esc(p.id)}">${esc(p.nome)}${p.esporte ? ` · ${esc(p.esporte)}` : ''}</option>`).join('');
+      swProtoSel.innerHTML = '<option value="">— Opcional: escolher um treino de um protocolo esportivo —</option>' + groupsHtml;
       swProtoSel.value = '';
     } else {
       swProtoWrap.style.display = 'none';
@@ -5288,7 +5399,6 @@ function openSportWorkoutDialog(sw, targetUserId = '', targetStudentName = '', d
   f.target_user_id.value = targetUserId || '';
   f.nome.value = sw?.nome || '';
   f.foco.value = sw?.foco || '';
-  f.descricao.value = sw?.descricao || '';
   $('#sw-rows').innerHTML = '';
   (sw?.itens?.length ? sw.itens : [undefined]).forEach(it => addSwRow(it));
   $('#sport-workout-dialog').showModal();
@@ -5338,11 +5448,13 @@ function populateProtoExerciseSelect(rowEl, tipo, esporte, grupo, selectedName =
     items.map(it => `<option value="${esc(it.nome)}" ${String(selectedName).toLowerCase() === String(it.nome).toLowerCase() ? 'selected' : ''}>${esc(it.nome)}</option>`).join('');
 }
 
-function addProtoRow(e = { grupo_muscular: '', nome: '', series: '', reps: '' }) {
+function addProtoRowToDay(dayCard, e = { grupo_muscular: '', nome: '', series: '', reps: '', observacoes: '' }) {
   const f = $('#protocol-form');
   const tipo = f?.tipo?.value || 'fisico';
   const esporte = f?.esporte?.value || '';
   const groups = getCatalogGroups(tipo, esporte);
+  const rowsWrap = dayCard?.querySelector('.proto-day-rows');
+  if (!rowsWrap) return;
 
   // Se veio um exercício salvo sem grupo_muscular, tenta inferir o grupo pelo catálogo
   let initGrupo = e.grupo_muscular || '';
@@ -5361,10 +5473,61 @@ function addProtoRow(e = { grupo_muscular: '', nome: '', series: '', reps: '' })
     <select name="pr-nome" aria-label="Exercício do banco" required></select>
     <input name="pr-series" type="number" min="1" max="20" value="${esc(e.series)}" placeholder="Séries" aria-label="Séries" required />
     <input name="pr-reps" value="${esc(e.reps)}" placeholder="Ex: 10-12" aria-label="Meta reps" required />
-    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover exercício">${ICON.trash}</button>`;
+    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover exercício">${ICON.trash}</button>
+    <input name="pr-obs" class="proto-row-obs" value="${esc(e.observacoes || '')}" placeholder="Observações do exercício (opcional — ex.: descanso 60s, drop-set na última)" aria-label="Observações do exercício" />`;
 
-  $('#proto-rows').appendChild(row);
+  rowsWrap.appendChild(row);
   populateProtoExerciseSelect(row, tipo, esporte, initGrupo, e.nome || '');
+}
+
+function reindexProtoDays() {
+  const daysWrap = $('#proto-days');
+  if (!daysWrap) return;
+  const cards = $$('.proto-day-card', daysWrap);
+  cards.forEach((card, idx) => {
+    const letra = protocolDayLetter(idx);
+    card.dataset.letra = letra;
+    const badge = card.querySelector('.proto-day-badge');
+    if (badge) badge.textContent = `Treino ${letra}`;
+    const nomeInput = card.querySelector('input[name="day-nome"]');
+    if (nomeInput && /^Treino [A-Z0-9]+$/i.test(nomeInput.value.trim())) {
+      nomeInput.value = `Treino ${letra}`;
+    }
+  });
+  const addBtn = $('#add-proto-day-btn');
+  if (addBtn) {
+    const nextLetter = protocolDayLetter(cards.length);
+    addBtn.textContent = `+ Adicionar Treino ${nextLetter}`;
+  }
+}
+
+function addProtoDayCard(dayData = null) {
+  const daysWrap = $('#proto-days');
+  if (!daysWrap) return;
+  const idx = $$('.proto-day-card', daysWrap).length;
+  const letra = String(dayData?.letra || protocolDayLetter(idx)).trim().toUpperCase();
+  const nome = String(dayData?.nome || `Treino ${letra}`).trim();
+  const foco = String(dayData?.foco || '').trim();
+
+  const card = document.createElement('div');
+  card.className = 'proto-day-card';
+  card.dataset.letra = letra;
+  card.innerHTML = `
+    <div class="proto-day-head">
+      <span class="proto-day-badge">Treino ${esc(letra)}</span>
+      <input name="day-nome" value="${esc(nome)}" placeholder="Ex.: Treino ${esc(letra)}" aria-label="Nome do treino" required />
+      <input name="day-foco" value="${esc(foco)}" placeholder="Foco do dia (ex.: Peito e tríceps)" aria-label="Foco do treino" />
+      <button type="button" class="icon-btn" data-action="del-proto-day" aria-label="Remover este treino">${ICON.trash}</button>
+    </div>
+    <div class="proto-day-rows"></div>
+    <div>
+      <button type="button" class="btn ghost small" data-action="add-proto-day-row">+ Adicionar exercício do banco</button>
+    </div>`;
+
+  daysWrap.appendChild(card);
+  const exList = Array.isArray(dayData?.exercicios) && dayData.exercicios.length ? dayData.exercicios : [undefined];
+  exList.forEach(ex => addProtoRowToDay(card, ex));
+  reindexProtoDays();
 }
 
 function refreshProtoDialogRows() {
@@ -5407,13 +5570,18 @@ function openProtocolDialog(pr = null) {
   if (f.esporte) f.esporte.value = pr?.esporte || '';
   f.nome.value = pr?.nome || '';
   f.foco.value = pr?.foco || '';
-  f.descricao.value = pr?.descricao || '';
   const espWrap = $('#proto-esporte-wrap');
   if (espWrap) espWrap.style.display = f.tipo.value === 'esportivo' ? '' : 'none';
   if (espSel) espSel.required = f.tipo.value === 'esportivo';
 
-  $('#proto-rows').innerHTML = '';
-  (pr?.exercicios?.length ? pr.exercicios : [undefined]).forEach(e => addProtoRow(e));
+  const daysWrap = $('#proto-days');
+  if (daysWrap) daysWrap.innerHTML = '';
+  const existingTreinos = pr ? normalizeProtocolTreinos(pr) : [];
+  if (existingTreinos.length) {
+    existingTreinos.forEach(tr => addProtoDayCard(tr));
+  } else {
+    addProtoDayCard({ letra: 'A', nome: 'Treino A', foco: '', exercicios: [] });
+  }
   $('#protocol-dialog').showModal();
   f.nome.focus();
 }
@@ -5444,34 +5612,42 @@ const FORMS = {
     const esporte = tipo === 'esportivo' ? (f.esporte?.value || '').trim() : '';
     const nome = (f.nome.value || '').trim();
     const foco = (f.foco.value || '').trim();
-    const descricao = (f.descricao.value || '').trim();
     if (!nome) return toast('Informe o nome do protocolo.');
     if (tipo === 'esportivo' && !esporte) return toast('Selecione o esporte deste protocolo.');
 
     const allowedPool = getCatalogPool(tipo, esporte);
     const allowedNames = new Set(allowedPool.map(x => String(x.nome || '').trim().toLowerCase()));
 
-    const exercicios = $$('.proto-row', f).map(r => {
-      const grupo_muscular = (r.querySelector('[name="pr-grupo"]')?.value || '').trim();
-      const exNome = (r.querySelector('[name="pr-nome"]')?.value || '').trim();
-      return {
-        grupo_muscular,
-        nome: exNome,
-        series: Math.max(1, +r.querySelector('[name="pr-series"]').value || 1),
-        reps: r.querySelector('[name="pr-reps"]').value.trim() || '10-12',
-      };
-    }).filter(e => e.nome && allowedNames.has(e.nome.toLowerCase()));
+    const treinos = $$('.proto-day-card', f).map((card, idx) => {
+      const letra = protocolDayLetter(idx);
+      const dayNome = (card.querySelector('input[name="day-nome"]')?.value || `Treino ${letra}`).trim();
+      const dayFoco = (card.querySelector('input[name="day-foco"]')?.value || '').trim();
+      const exercicios = $$('.proto-row', card).map(r => {
+        const grupo_muscular = (r.querySelector('[name="pr-grupo"]')?.value || '').trim();
+        const exNome = (r.querySelector('[name="pr-nome"]')?.value || '').trim();
+        const observacoes = (r.querySelector('[name="pr-obs"]')?.value || '').trim();
+        return {
+          grupo_muscular,
+          nome: exNome,
+          series: Math.max(1, +(r.querySelector('[name="pr-series"]')?.value) || 1),
+          reps: (r.querySelector('[name="pr-reps"]')?.value || '').trim() || '10-12',
+          observacoes,
+        };
+      }).filter(e => e.nome && allowedNames.has(e.nome.toLowerCase()));
+      return { letra, nome: dayNome, foco: dayFoco, exercicios };
+    }).filter(t => t.exercicios.length > 0);
 
-    if (!exercicios.length) {
-      return toast('Selecione pelo menos um exercício cadastrado no banco de dados.');
+    if (!treinos.length) {
+      return toast('Adicione pelo menos um treino com exercícios cadastrados no banco de dados.');
     }
 
     const existing = pid ? workoutProtocols.find(p => String(p.id) === pid) : null;
     let savedId = existing?.id || uid();
+    const fallbackExerciciosPayload = { __v: 2, treinos };
 
     if (sb && currentUserId && String(currentUserId).length > 10) {
-      const baseData = { nome, foco, descricao, exercicios };
-      const fullData = { ...baseData, tipo, esporte };
+      const baseData = { nome, foco, descricao: '', exercicios: fallbackExerciciosPayload };
+      const fullData = { ...baseData, tipo, esporte, treinos };
       try {
         if (existing && String(existing.id).length > 10) {
           const { error } = await sb.from('workout_protocols').update(fullData).eq('id', existing.id);
@@ -5496,14 +5672,23 @@ const FORMS = {
       } catch (e) { /* salva local */ }
     }
 
-    const obj = { id: savedId, trainer_id: existing?.trainer_id || currentUserId, tipo, esporte, nome, foco, descricao, exercicios };
+    const obj = {
+      id: savedId,
+      trainer_id: existing?.trainer_id || currentUserId,
+      tipo,
+      esporte,
+      nome,
+      foco,
+      treinos,
+      exercicios: fallbackExerciciosPayload,
+    };
     const nextList = existing
       ? workoutProtocols.map(p => (String(p.id) === String(existing.id) ? obj : p))
       : [obj, ...workoutProtocols];
     saveLocalProtocols(nextList);
     $('#protocol-dialog')?.close();
     render();
-    toast(existing ? 'Protocolo atualizado' : 'Protocolo salvo com sucesso');
+    toast(existing ? 'Protocolo atualizado' : `Protocolo salvo com ${treinos.length} ${treinos.length === 1 ? 'treino' : 'treinos'}`);
   },
 
   'apply-protocol-student': async f => {
@@ -5668,7 +5853,7 @@ const FORMS = {
     const esporte = (f.esporte.value || '').trim();
     const nome = (f.nome.value || '').trim();
     const foco = (f.foco.value || '').trim();
-    const descricao = (f.descricao.value || '').trim();
+    const descricao = (f.descricao?.value || '').trim();
     if (!esporte) return toast('Selecione o esporte deste treino.');
     if (!nome) return toast('Informe o nome do treino esportivo.');
 
@@ -5676,6 +5861,7 @@ const FORMS = {
       nome: r.querySelector('[name="sw-nome"]').value.trim(),
       series: Math.max(1, +r.querySelector('[name="sw-series"]').value || 1),
       reps: r.querySelector('[name="sw-reps"]').value.trim() || '10 min',
+      observacoes: (r.querySelector('[name="sw-obs"]')?.value || '').trim(),
     })).filter(it => it.nome);
 
     const isForStudent = Boolean(targetUserId);
@@ -6297,12 +6483,14 @@ const FORMS = {
     const exercicios = $$('.proto-row, .ex-row', f).map(r => {
       const grupo = (r.querySelector('[name="ex-grupo"]')?.value || '').trim();
       const nome = (r.querySelector('[name="ex-nome"]')?.value || '').trim();
+      const observacoes = (r.querySelector('[name="ex-obs"]')?.value || '').trim();
       return {
         grupo_muscular: grupo,
         nome,
         series: Math.max(1, +(r.querySelector('[name="ex-series"]')?.value) || 1),
         reps: (r.querySelector('[name="ex-reps"]')?.value || '').trim() || '10',
         carga: '',
+        observacoes,
       };
     }).filter(e => e.nome);
 
@@ -6321,16 +6509,7 @@ const FORMS = {
         if (existing && String(existing.id).length > 10) {
           await sb.from('workouts').update({ nome: data.nome, foco: data.foco }).eq('id', existing.id);
           await sb.from('workout_exercises').delete().eq('workout_id', existing.id);
-          await sb.from('workout_exercises').insert(
-            exercicios.map((ex, idx) => ({
-              workout_id: existing.id,
-              nome: ex.nome,
-              series: ex.series,
-              reps: ex.reps,
-              carga: ex.carga,
-              ordem: idx + 1,
-            }))
-          );
+          await insertWorkoutExercisesSafe(existing.id, exercicios);
         } else {
           const { data: wRow } = await sb.from('workouts').insert({
             user_id: targetUserId,
@@ -6341,16 +6520,7 @@ const FORMS = {
           }).select().single();
           if (wRow) {
             data.id = wRow.id;
-            await sb.from('workout_exercises').insert(
-              exercicios.map((ex, idx) => ({
-                workout_id: wRow.id,
-                nome: ex.nome,
-                series: ex.series,
-                reps: ex.reps,
-                carga: ex.carga,
-                ordem: idx + 1,
-              }))
-            );
+            await insertWorkoutExercisesSafe(wRow.id, exercicios);
           }
         }
       } catch (e) { /* salva local */ }
@@ -6409,32 +6579,40 @@ document.addEventListener('change', async e => {
     return;
   }
 
-  // 0b. Diálogo de Treino Físico: filtro por Grupo Muscular -> Exercícios do banco + preenchimento via Protocolo
+  // 0b. Diálogo de Treino Físico: filtro por Grupo Muscular -> Exercícios do banco + preenchimento via Protocolo -> Treino
   if (e.target.matches('select[name="ex-grupo"]')) {
     const row = e.target.closest('.proto-row');
     if (row) populateWorkoutExerciseSelect(row, e.target.value, '');
     return;
   }
   if (e.target.id === 'wf-protocol-select') {
-    const pid = e.target.value;
-    if (!pid) return;
+    const val = e.target.value;
+    if (!val) return;
+    const [pid, idxStr] = val.split('::');
     const proto = workoutProtocols.find(p => String(p.id) === String(pid));
     if (!proto) return;
+    const treinos = normalizeProtocolTreinos(proto);
+    const tr = treinos[Number(idxStr) || 0] || treinos[0];
+    if (!tr) return;
     const f = $('#workout-form');
     if (f) {
-      f.nome.value = proto.nome || '';
-      f.foco.value = proto.foco || '';
+      f.nome.value = tr.nome || proto.nome || '';
+      f.foco.value = tr.foco || proto.foco || '';
       $('#ex-rows').innerHTML = '';
-      (proto.exercicios?.length ? proto.exercicios : [undefined]).forEach(ex => addExRow(ex));
-      toast(`Protocolo "${proto.nome}" carregado — edite se quiser e salve.`);
+      (tr.exercicios?.length ? tr.exercicios : [undefined]).forEach(ex => addExRow(ex));
+      toast(`${proto.nome} → ${tr.nome} carregado — edite se quiser e salve.`);
     }
     return;
   }
   if (e.target.id === 'swf-protocol-select') {
-    const pid = e.target.value;
-    if (!pid) return;
+    const val = e.target.value;
+    if (!val) return;
+    const [pid, idxStr] = val.split('::');
     const proto = workoutProtocols.find(p => String(p.id) === String(pid));
     if (!proto) return;
+    const treinos = normalizeProtocolTreinos(proto);
+    const tr = treinos[Number(idxStr) || 0] || treinos[0];
+    if (!tr) return;
     const f = $('#sport-workout-form');
     if (f) {
       if (proto.esporte && $('#swf-esporte')) {
@@ -6447,12 +6625,11 @@ document.addEventListener('change', async e => {
         }
         espSel.value = proto.esporte;
       }
-      f.nome.value = proto.nome || '';
-      f.foco.value = proto.foco || '';
-      f.descricao.value = proto.descricao || '';
+      f.nome.value = tr.nome ? `${proto.nome} — ${tr.nome}` : (proto.nome || '');
+      f.foco.value = tr.foco || proto.foco || '';
       $('#sw-rows').innerHTML = '';
-      (proto.exercicios?.length ? proto.exercicios : [undefined]).forEach(ex => addSwRow(ex));
-      toast(`Protocolo esportivo "${proto.nome}" carregado — edite se quiser e salve.`);
+      (tr.exercicios?.length ? tr.exercicios : [undefined]).forEach(ex => addSwRow(ex));
+      toast(`${proto.nome} → ${tr.nome} carregado — edite se quiser e salve.`);
     }
     return;
   }

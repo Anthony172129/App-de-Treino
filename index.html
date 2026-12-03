@@ -199,7 +199,6 @@
       </label>
       <label class="field"><span>Nome do treino esportivo *</span><input name="nome" id="swf-nome" required placeholder="Ex.: Fundamentos de Arremesso e Drible" /></label>
       <label class="field"><span>Foco / Objetivo técnico</span><input name="foco" id="swf-foco" placeholder="Ex.: Agilidade, passe e finalização" /></label>
-      <label class="field"><span>Observações / Instruções (opcional)</span><input name="descricao" id="swf-descricao" placeholder="Ex.: Manter ritmo alto com 1 min de pausa entre blocos" /></label>
       <div class="ex-head"><span>Atividade / Drill</span><span>Blocos</span><span>Meta / Tempo</span><span></span></div>
       <div id="sw-rows" class="ex-rows"></div>
       <button type="button" class="btn ghost small" data-action="add-sw-row">+ Adicionar atividade</button>
@@ -258,11 +257,11 @@
     </form>
   </dialog>
 
-  <!-- Diálogo para Criar/Editar Protocolo de Treino (Físico ou Esportivo — somente exercícios do banco) -->
-  <dialog id="protocol-dialog" class="dialog" style="width:min(660px,calc(100vw - 20px))">
+  <!-- Diálogo para Criar/Editar Protocolo de Treino (Protocolo -> Treino A/B/C/D... com observações por exercício) -->
+  <dialog id="protocol-dialog" class="dialog" style="width:min(740px,calc(100vw - 20px))">
     <form id="protocol-form" method="dialog" data-form="protocol">
       <h2 id="protocol-dialog-title">Novo protocolo de treino</h2>
-      <p class="sub" style="margin-bottom:4px">Escolha o grupo muscular/categoria de cada item para selecionar exclusivamente exercícios cadastrados no banco de dados.</p>
+      <p class="sub" style="margin-bottom:4px">Monte o protocolo completo com todos os treinos da divisão (Treino A, B, C, D...) usando exercícios do banco e observações individuais por exercício.</p>
       <input type="hidden" name="pid" />
       <div class="row-2">
         <label class="field">
@@ -279,11 +278,14 @@
           </select>
         </label>
       </div>
-      <label class="field"><span>Nome do protocolo *</span><input name="nome" required placeholder="Ex.: Hipertrofia A — Peito e Tríceps" /></label>
-      <label class="field"><span>Foco / Categoria</span><input name="foco" placeholder="Ex.: Hipertrofia, Emagrecimento, Finalização" /></label>
-      <label class="field"><span>Descrição / Observações (opcional)</span><input name="descricao" placeholder="Ex.: Descanso de 60s entre séries" /></label>
-      <div id="proto-rows" class="ex-rows"></div>
-      <button type="button" class="btn ghost small" data-action="add-proto-row">+ Adicionar exercício do banco</button>
+      <div class="row-2">
+        <label class="field"><span>Nome do protocolo *</span><input name="nome" required placeholder="Ex.: Hipertrofia ABCDE" /></label>
+        <label class="field"><span>Foco / Objetivo do protocolo</span><input name="foco" placeholder="Ex.: Hipertrofia, Emagrecimento, Base" /></label>
+      </div>
+      <div id="proto-days" class="proto-days"></div>
+      <div>
+        <button type="button" class="btn body small" data-action="add-proto-day" id="add-proto-day-btn">+ Adicionar Treino (B, C, D...)</button>
+      </div>
       <div class="dialog-actions">
         <button type="button" class="btn ghost" data-action="close-protocol-dialog">Cancelar</button>
         <button type="submit" class="btn primary">Salvar protocolo</button>

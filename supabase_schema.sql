@@ -931,7 +931,15 @@ create index if not exists idx_exercises_catalog_tipo_grupo
 
 alter table public.workout_protocols
   add column if not exists tipo text not null default 'fisico',
-  add column if not exists esporte text not null default '';
+  add column if not exists esporte text not null default '',
+  add column if not exists treinos jsonb not null default '[]'::jsonb;
+
+-- =========================================================================
+-- ATUALIZAÇÃO: Observações por Exercício + Protocolos Multi-Treino (A/B/C/D...)
+-- =========================================================================
+alter table public.workout_exercises
+  add column if not exists observacoes text not null default '';
+
 
 
 
