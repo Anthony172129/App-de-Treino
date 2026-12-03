@@ -3646,22 +3646,22 @@ function renderNutricao() {
   <div class="nutri-summary-grid">
     <div class="card nutri-summary-card">
       <div class="card-head">
-        <div style="display:flex;align-items:center;gap:8px">
+        <div class="nutri-summary-title">
           ${ICON.dropInline}
-          <h2 style="margin:0">Hidratação</h2>
+          <h2>Hidratação</h2>
         </div>
-        <b class="c-water">${Math.round(wPct * 100)}%</b>
+        <b class="c-water nutri-summary-pct">${Math.round(wPct * 100)}%</b>
       </div>
-      <div class="water-num" style="font-size:clamp(1.4rem,3.6vw,2.1rem)">${fmt(drank)} <small>/ ${fmt(wGoal)} ml</small></div>
+      <div class="water-num" style="font-size:clamp(1.25rem,3.6vw,2rem)">${fmt(drank)} <small>/ ${fmt(wGoal)} ml</small></div>
       ${bar(wPct, 'var(--water)')}
       <p class="note" style="margin:0">${drank >= wGoal
         ? 'Meta de água batida hoje.'
         : `Faltam ${fmt(wGoal - drank)} ml (~${Math.ceil((wGoal - drank) / 250)} copos).`}</p>
-      <div style="display:grid;gap:6px;margin-top:4px">
+      <div class="nutri-summary-meta">
         <div class="m">No treino hoje: <b class="c-water">${fmt(drankInWorkout)} ml</b> / ${fmt(todaySweatNeed)} ml</div>
         <div class="m">Registros hoje: <b>${water.length}</b></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+      <div class="nutri-summary-actions">
         <button type="button" class="btn water small" data-action="add-water" data-id="250">+250 ml</button>
         <button type="button" class="btn ghost small" data-action="set-nutri-tab" data-id="agua">Ver detalhes →</button>
       </div>
@@ -3669,23 +3669,24 @@ function renderNutricao() {
 
     <div class="card nutri-summary-card">
       <div class="card-head">
-        <div style="display:flex;align-items:center;gap:8px">
+        <div class="nutri-summary-title">
           ${ICON.fireInline}
-          <h2 style="margin:0">Alimentação</h2>
+          <h2>Alimentação</h2>
         </div>
-        <b class="c-food">${Math.round((eaten / cGoal) * 100)}%</b>
+        <b class="c-food nutri-summary-pct">${Math.round((eaten / cGoal) * 100)}%</b>
       </div>
-      <div class="water-num" style="font-size:clamp(1.4rem,3.6vw,2.1rem)">${fmt(eaten)} <small>/ ${fmt(cGoal)} kcal</small></div>
+      <div class="water-num" style="font-size:clamp(1.25rem,3.6vw,2rem)">${fmt(eaten)} <small>/ ${fmt(cGoal)} kcal</small></div>
       ${bar(eaten / cGoal, eaten > cGoal * 1.1 ? 'var(--danger)' : 'var(--food)')}
       <p class="note" style="margin:0">${left >= 0
         ? `Restam ${fmt(left)} kcal para a meta diária.`
         : `${fmt(Math.abs(left))} kcal acima da meta diária.`}</p>
-      <div style="display:grid;gap:6px;margin-top:4px">
+      <div class="nutri-summary-meta">
         <div class="m">Proteína: <b class="c-food">${fmt(prot)} g</b> / ${pg} g</div>
         <div class="m">Refeições hoje: <b>${meals.length}</b></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
-        <button type="button" class="btn food small" data-action="set-nutri-tab" data-id="calorias">Registrar alimento →</button>
+      <div class="nutri-summary-actions">
+        <button type="button" class="btn food small" data-action="set-nutri-tab" data-id="calorias">Registrar alimento</button>
+        <button type="button" class="btn ghost small" data-action="set-nutri-tab" data-id="calorias">Ver detalhes →</button>
       </div>
     </div>
   </div>`;

@@ -769,11 +769,54 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  align-items: stretch;
 }
 .nutri-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+}
+.nutri-summary-card .card-head {
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 0;
+}
+.nutri-summary-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.nutri-summary-title h2 {
+  margin: 0;
+  font-size: clamp(.86rem, 3.6vw, 1.05rem);
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nutri-summary-pct {
+  flex: none;
+  white-space: nowrap;
+  font-size: clamp(.82rem, 3.2vw, .95rem);
+}
+.nutri-summary-meta {
   display: grid;
-  gap: 12px;
-  align-content: start;
+  gap: 6px;
+  margin-top: 2px;
+}
+.nutri-summary-actions {
+  display: grid;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+.nutri-summary-actions .btn {
+  width: 100%;
+  justify-content: center;
 }
 
 /* ---------- Transição suave por arraste horizontal (Padrão Global de Top Tabs) ---------- */
