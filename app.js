@@ -191,6 +191,7 @@ const ADMIN_TITLES = {
   users: 'Gestão de Usuários e Funções',
   catalog: 'Catálogo de Exercícios Base',
   sports: 'Catálogo de Esportes',
+  foods: 'Catálogo de Alimentos',
   ai: 'Configurações do Motor de IA',
   configuracoes: 'Configurações',
 };
@@ -367,6 +368,7 @@ function getCatalogExercisesByGroup(tipo = 'fisico', esporte = '', grupo = '') {
 }
 
 let editingCatalogId = null;
+let editingFoodId = null;
 
 function extractYouTubeId(rawUrl) {
   const s = String(rawUrl || '').trim();
@@ -2484,6 +2486,91 @@ function renderAdminCatalog() {
             </div>
           </li>
         `).join('') : '<p class="empty">Nenhum exercício no catálogo.</p>'}
+      </ul>
+    </div>
+  </div>`;
+}
+
+function renderAdminFoods() {
+  const categories = [
+    'Proteínas', 'Carboidratos', 'Leguminosas', 'Frutas', 'Laticínios',
+    'Gorduras boas', 'Vegetais', 'Suplementos', 'Bebidas', 'Geral',
+  ];
+  const editingFood = editingFoodId
+    ? foodsCatalog.find(x => String(x.id) === String(editingFoodId)) || null
+    : null;
+  const activeCats = editingFood?.categoria && !categories.includes(editingFood.categoria)
+    ? [editingFood.categoria, ...categories]
+    : categories;
+  const sortedFoods = [...foodsCatalog].sort((a, b) =>
+    String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' })
+  );
+
+  return `
+  <div class="grid-2">
+    <div class="card">
+      <h2>${ICON.plus} ${editingFood ? `Editar Alimento: ${esc(editingFood.nome)}` : 'Cadastrar Alimento no Banco de Dados'}</h2>
+      <p class="sub">Os valores nutricionais são referentes a <b>100 g</b>. Esses alimentos ficam disponíveis no dropdown de <b>Planejar Refeição</b>.</p>
+      <form class="form" data-form="admin-food">
+        <input type="hidden" name="fid" value="${esc(editingFood?.id || '')}" />
+        <label class="field">
+          <span>Nome do alimento *</span>
+          <input name="nome" required value="${esc(editingFood?.nome || '')}" placeholder="Ex.: Peito de frango grelhado" />
+        </label>
+        <label class="field">
+          <span>Categoria *</span>
+          <select name="categoria" required>
+            ${activeCats.map(c => `<option value="${esc(c)}" ${(editingFood?.categoria || 'Geral') === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+          </select>
+        </label>
+        <div class="row-2">
+          <label class="field">
+            <span>Calorias (kcal / 100g) *</span>
+            <input name="kcal_100g" type="number" min="0" max="2000" step="0.1" required value="${esc(editingFood?.kcal_100g ?? '')}" placeholder="Ex.: 159" />
+          </label>
+          <label class="field">
+            <span>Proteína (g / 100g) *</span>
+            <input name="proteina_100g" type="number" min="0" max="100" step="0.1" required value="${esc(editingFood?.proteina_100g ?? '')}" placeholder="Ex.: 32" />
+          </label>
+        </div>
+        <div class="row-2">
+          <label class="field">
+            <span>Carboidratos (g / 100g)</span>
+            <input name="carbo_100g" type="number" min="0" max="100" step="0.1" value="${esc(editingFood?.carbo_100g ?? '')}" placeholder="Opcional" />
+          </label>
+          <label class="field">
+            <span>Gorduras (g / 100g)</span>
+            <input name="gordura_100g" type="number" min="0" max="100" step="0.1" value="${esc(editingFood?.gordura_100g ?? '')}" placeholder="Opcional" />
+          </label>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="btn primary">${ICON.check}<span>${editingFood ? 'Atualizar Alimento' : 'Salvar no Banco'}</span></button>
+          ${editingFood ? '<button type="button" class="btn ghost" data-action="cancel-edit-food">Cancelar edição</button>' : ''}
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Alimentos Cadastrados (${sortedFoods.length})</h2>
+          <p class="sub" style="margin-bottom:0">Valores por 100 g · ordenados alfabeticamente.</p>
+        </div>
+        <button type="button" class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>
+      </div>
+      <ul class="list" style="max-height:520px;overflow-y:auto">
+        ${sortedFoods.length ? sortedFoods.map(fd => `
+          <li class="item" style="grid-template-columns:minmax(0,1fr) auto">
+            <div>
+              <div class="t">${esc(fd.nome)} <span class="role-chip">${esc(fd.categoria || 'Geral')}</span></div>
+              <div class="m"><b class="c-food">${Math.round(Number(fd.kcal_100g) || 0)} kcal</b> · ${Number(fd.proteina_100g) || 0}g prot${Number(fd.carbo_100g) ? ` · ${Number(fd.carbo_100g)}g carb` : ''}${Number(fd.gordura_100g) ? ` · ${Number(fd.gordura_100g)}g gord` : ''} <span style="opacity:.7">/ 100g</span></div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button type="button" class="btn ghost small" data-action="edit-food" data-id="${esc(fd.id)}">Editar</button>
+              ${del('del-food', fd.id)}
+            </div>
+          </li>
+        `).join('') : '<p class="empty">Nenhum alimento cadastrado no banco.</p>'}
       </ul>
     </div>
   </div>`;
@@ -4768,6 +4855,7 @@ const ADMIN_RENDER = {
   users: renderAdminUsers,
   catalog: renderAdminCatalog,
   sports: renderAdminSports,
+  foods: renderAdminFoods,
   ai: renderAdminAi,
   configuracoes: renderConfiguracoes,
 };
@@ -5391,9 +5479,34 @@ const ACTIONS = {
     if (sb) {
       const { data } = await sb.from('exercises_catalog').select('*').order('grupo_muscular', { ascending: true });
       if (data?.length) saveLocalCatalog(data);
+      const { data: foodsData } = await sb.from('foods_catalog').select('*').eq('ativo', true).order('nome', { ascending: true });
+      if (foodsData?.length) saveLocalFoodsCatalog(foodsData);
     }
     render();
     toast('Dados atualizados');
+  },
+  'edit-food': id => {
+    if (S.profile.role !== 'admin') return toast('Permissão negada.');
+    editingFoodId = id || null;
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  },
+  'cancel-edit-food': () => {
+    editingFoodId = null;
+    render();
+  },
+  'del-food': async id => {
+    if (S.profile.role !== 'admin') return toast('Permissão negada.');
+    const fd = foodsCatalog.find(x => String(x.id) === String(id));
+    if (!fd || !confirm(`Remover "${fd.nome}" do banco de alimentos?`)) return;
+    if (sb && String(id).length > 10) {
+      try { await sb.from('foods_catalog').delete().eq('id', id); } catch (e) { /* ignora */ }
+    }
+    foodsCatalog = foodsCatalog.filter(x => String(x.id) !== String(id));
+    try { localStorage.setItem(FOODS_CATALOG_CACHE_KEY, JSON.stringify(foodsCatalog)); } catch (e) { /* ignora */ }
+    if (String(editingFoodId) === String(id)) editingFoodId = null;
+    render();
+    toast(`"${fd.nome}" removido do banco de alimentos`);
   },
   'open-exercise-media': (id, btn) => {
     openExerciseMediaModal({
@@ -6770,6 +6883,51 @@ const FORMS = {
     f.reset();
     render();
     toast(existing ? `"${item.nome}" atualizado no banco de exercícios` : `"${item.nome}" adicionado ao banco de exercícios`);
+  },
+
+  'admin-food': async f => {
+    if (S.profile.role !== 'admin') return toast('Permissão negada.');
+    const fid = (f.fid?.value || '').trim();
+    const existing = fid ? foodsCatalog.find(x => String(x.id) === fid) : null;
+    const nome = (f.nome?.value || '').trim();
+    const categoria = (f.categoria?.value || 'Geral').trim();
+    const kcal_100g = Math.max(0, Number(f.kcal_100g?.value) || 0);
+    const proteina_100g = Math.max(0, Number(f.proteina_100g?.value) || 0);
+    const carbo_100g = Math.max(0, Number(f.carbo_100g?.value) || 0);
+    const gordura_100g = Math.max(0, Number(f.gordura_100g?.value) || 0);
+    if (!nome) return toast('Informe o nome do alimento.');
+
+    const item = {
+      id: existing?.id || uid(),
+      nome,
+      categoria,
+      kcal_100g,
+      proteina_100g,
+      carbo_100g,
+      gordura_100g,
+      ativo: true,
+    };
+
+    if (sb && currentUserId) {
+      const payload = { nome, categoria, kcal_100g, proteina_100g, carbo_100g, gordura_100g, ativo: true };
+      try {
+        if (existing && String(existing.id).length > 10) {
+          await sb.from('foods_catalog').update(payload).eq('id', existing.id);
+        } else {
+          const { data } = await sb.from('foods_catalog').insert(payload).select().single();
+          if (data?.id) item.id = data.id;
+        }
+      } catch (e) { /* salva local */ }
+    }
+
+    const nextList = existing
+      ? foodsCatalog.map(x => (String(x.id) === String(existing.id) ? item : x))
+      : [item, ...foodsCatalog];
+    saveLocalFoodsCatalog(nextList);
+    editingFoodId = null;
+    f.reset();
+    render();
+    toast(existing ? `"${item.nome}" atualizado no banco de alimentos` : `"${item.nome}" adicionado ao banco de alimentos`);
   },
 
   'admin-ai-settings': async f => {
