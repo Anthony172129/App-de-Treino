@@ -122,6 +122,61 @@ const FOODS = [
 ];
 
 const MEAL_TYPES = ['Café da manhã', 'Almoço', 'Lanche', 'Jantar', 'Ceia'];
+const PLANNED_MEAL_TYPES = [
+  'Café da manhã',
+  'Lanche da manhã',
+  'Almoço',
+  'Lanche da tarde',
+  'Jantar',
+  'Ceia',
+  'Pré-treino',
+  'Pós-treino',
+];
+const FOODS_CATALOG_CACHE_KEY = 'fitpulso.foodsCatalog.v1';
+const DEFAULT_FOODS_CATALOG = [
+  { id: 'f-1', nome: 'Arroz branco cozido', categoria: 'Carboidratos', kcal_100g: 128, proteina_100g: 2.5 },
+  { id: 'f-2', nome: 'Arroz integral cozido', categoria: 'Carboidratos', kcal_100g: 124, proteina_100g: 2.6 },
+  { id: 'f-3', nome: 'Feijão carioca cozido', categoria: 'Leguminosas', kcal_100g: 76, proteina_100g: 4.8 },
+  { id: 'f-4', nome: 'Peito de frango grelhado', categoria: 'Proteínas', kcal_100g: 159, proteina_100g: 32.0 },
+  { id: 'f-5', nome: 'Patinho bovino moído cozido', categoria: 'Proteínas', kcal_100g: 219, proteina_100g: 35.9 },
+  { id: 'f-6', nome: 'Ovo de galinha cozido', categoria: 'Proteínas', kcal_100g: 146, proteina_100g: 13.3 },
+  { id: 'f-7', nome: 'Tilápia grelhada', categoria: 'Proteínas', kcal_100g: 128, proteina_100g: 26.2 },
+  { id: 'f-8', nome: 'Atum em água', categoria: 'Proteínas', kcal_100g: 116, proteina_100g: 25.5 },
+  { id: 'f-9', nome: 'Whey Protein concentrado', categoria: 'Suplementos', kcal_100g: 400, proteina_100g: 80.0 },
+  { id: 'f-10', nome: 'Batata-doce cozida', categoria: 'Carboidratos', kcal_100g: 77, proteina_100g: 0.6 },
+  { id: 'f-11', nome: 'Batata inglesa cozida', categoria: 'Carboidratos', kcal_100g: 52, proteina_100g: 1.2 },
+  { id: 'f-12', nome: 'Mandioca cozida', categoria: 'Carboidratos', kcal_100g: 125, proteina_100g: 0.6 },
+  { id: 'f-13', nome: 'Macarrão cozido', categoria: 'Carboidratos', kcal_100g: 131, proteina_100g: 5.0 },
+  { id: 'f-14', nome: 'Pão integral', categoria: 'Carboidratos', kcal_100g: 253, proteina_100g: 9.4 },
+  { id: 'f-15', nome: 'Pão francês', categoria: 'Carboidratos', kcal_100g: 300, proteina_100g: 8.0 },
+  { id: 'f-16', nome: 'Aveia em flocos', categoria: 'Carboidratos', kcal_100g: 394, proteina_100g: 13.9 },
+  { id: 'f-17', nome: 'Tapioca (goma hidratada)', categoria: 'Carboidratos', kcal_100g: 240, proteina_100g: 0.0 },
+  { id: 'f-18', nome: 'Banana prata', categoria: 'Frutas', kcal_100g: 98, proteina_100g: 1.3 },
+  { id: 'f-19', nome: 'Maçã', categoria: 'Frutas', kcal_100g: 56, proteina_100g: 0.3 },
+  { id: 'f-20', nome: 'Mamão papaia', categoria: 'Frutas', kcal_100g: 40, proteina_100g: 0.5 },
+  { id: 'f-21', nome: 'Leite desnatado', categoria: 'Laticínios', kcal_100g: 35, proteina_100g: 3.4 },
+  { id: 'f-22', nome: 'Leite integral', categoria: 'Laticínios', kcal_100g: 61, proteina_100g: 3.2 },
+  { id: 'f-23', nome: 'Iogurte natural integral', categoria: 'Laticínios', kcal_100g: 51, proteina_100g: 4.1 },
+  { id: 'f-24', nome: 'Queijo minas frescal', categoria: 'Laticínios', kcal_100g: 264, proteina_100g: 17.4 },
+  { id: 'f-25', nome: 'Pasta de amendoim integral', categoria: 'Gorduras boas', kcal_100g: 588, proteina_100g: 25.0 },
+  { id: 'f-26', nome: 'Abacate', categoria: 'Gorduras boas', kcal_100g: 96, proteina_100g: 1.2 },
+  { id: 'f-27', nome: 'Azeite de oliva extravirgem', categoria: 'Gorduras boas', kcal_100g: 884, proteina_100g: 0.0 },
+  { id: 'f-28', nome: 'Salada verde mista', categoria: 'Vegetais', kcal_100g: 18, proteina_100g: 1.4 },
+  { id: 'f-29', nome: 'Brócolis cozido', categoria: 'Vegetais', kcal_100g: 25, proteina_100g: 2.1 },
+];
+let foodsCatalog = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem(FOODS_CATALOG_CACHE_KEY));
+    if (Array.isArray(raw) && raw.length) return raw;
+  } catch (e) { /* fallback */ }
+  return [...DEFAULT_FOODS_CATALOG];
+})();
+function saveLocalFoodsCatalog(list) {
+  if (Array.isArray(list) && list.length) {
+    foodsCatalog = list;
+    try { localStorage.setItem(FOODS_CATALOG_CACHE_KEY, JSON.stringify(foodsCatalog)); } catch (e) { /* ignora */ }
+  }
+}
 const DAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const TITLES = {
   inicio: 'Metas do dia',
@@ -1135,6 +1190,7 @@ async function fetchUserDataFromSupabase(userId, email) {
       sportWorkoutsRes,
       myClassesRes,
       classWorkoutsRes,
+      foodsRes,
     ] = await Promise.all([
       sb.from('profiles').select('*').eq('id', userId).maybeSingle(),
       sb.from('workouts').select('*, workout_exercises(*)').eq('user_id', userId).order('ordem', { ascending: true }),
@@ -1148,6 +1204,7 @@ async function fetchUserDataFromSupabase(userId, email) {
       sb.from('sport_workouts').select('*').or(`user_id.eq.${userId},user_id.is.null`).order('ordem', { ascending: true }),
       sb.from('training_classes').select('*').order('created_at', { ascending: false }),
       sb.from('class_workouts').select('*').order('ordem', { ascending: true }),
+      sb.from('foods_catalog').select('*').eq('ativo', true).order('nome', { ascending: true }),
     ]);
 
     if (catalogRes.data && catalogRes.data.length) {
@@ -1158,6 +1215,9 @@ async function fetchUserDataFromSupabase(userId, email) {
     }
     if (sportsRes && !sportsRes.error && sportsRes.data && sportsRes.data.length) {
       saveLocalSports(sportsRes.data);
+    }
+    if (foodsRes && !foodsRes.error && foodsRes.data && foodsRes.data.length) {
+      saveLocalFoodsCatalog(foodsRes.data);
     }
 
     const st = structuredClone(DEFAULT_STATE);
@@ -3215,7 +3275,7 @@ function renderAlunos() {
           ${ICON.dumbbellInline}<span>Treinos</span>${missing.treinosMissing ? '<span class="pending-dot" title="Treinos em branco"></span>' : ''}
         </button>
         <button type="button" class="top-tab ${activeSection === 'permissoes' ? 'active' : ''}" data-action="set-student-section" data-id="permissoes">
-          ${ICON.shield}<span>Permissões</span>
+          ${ICON.check}<span>Permissões</span>
         </button>
       </div>
 
@@ -4079,12 +4139,7 @@ function renderNutricao() {
       <p class="note">Objetivo atual: ${objetivo}. Para ganhar os 30 pontos de alimentação, fique entre 90% e 110% da meta.</p>
     </div>
   </div>
-  ${P().mealPlan?.prescricao ? `
-  <div class="card">
-    <h2>${ICON.fireInline} Plano Alimentar Prescrito</h2>
-    <p class="sub">Prescrição configurada em <b>Configurações → Nutrição</b>.</p>
-    <div style="white-space:pre-wrap;line-height:1.55;font-size:.92rem;color:var(--text);padding:12px 14px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line)">${esc(P().mealPlan.prescricao)}</div>
-  </div>` : ''}`;
+  ${renderPlannedMealsCard({ allowEdit: hasStudentPermission('canEditMealPlan'), allowLogToday: hasStudentPermission('canLogMeals') })}`;
 
   const activeTab = ['resumo', 'agua', 'calorias'].includes(nutriTab) ? nutriTab : 'resumo';
   const activeIdx = ['resumo', 'agua', 'calorias'].indexOf(activeTab);
@@ -4103,7 +4158,67 @@ function renderNutricao() {
   </div>`;
 }
 
-/* ---------- Tela: Configurações (Lista -> Lembretes / Conta) ---------- */
+function renderPlannedMealsCard({ allowEdit = false, allowLogToday = false } = {}) {
+  const mp = P().mealPlan || {};
+  const list = Array.isArray(mp.refeicoes)
+    ? [...mp.refeicoes].sort((a, b) => String(a.horario || '').localeCompare(String(b.horario || '')))
+    : [];
+
+  return `
+  <div class="card">
+    <div class="card-head">
+      <div>
+        <h2>${ICON.fireInline} Dieta / Refeições Planejadas (${list.length})</h2>
+        <p class="sub">${allowEdit
+          ? 'Monte suas refeições usando os horários dos Lembretes e os alimentos cadastrados no banco de dados.'
+          : 'Plano alimentar prescrito pelo seu Personal Trainer.'}</p>
+      </div>
+      ${allowEdit ? `
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn food small" data-action="new-planned-meal">${ICON.plus}<span>Planejar Refeição</span></button>
+      </div>` : ''}
+    </div>
+    ${!allowEdit ? '<p class="note" style="margin:0 0 10px;color:var(--food)">Edição controlada pelo seu Personal Trainer (somente visualização).</p>' : ''}
+    ${list.length ? list.map(m => {
+      const itens = Array.isArray(m.itens) ? m.itens : [];
+      const totalKcal = Math.round(sum(itens, it => Number(it.kcal) || 0));
+      const totalProt = +sum(itens, it => Number(it.proteina) || 0).toFixed(1);
+      return `
+      <div class="plan">
+        <div class="plan-head" style="cursor:default">
+          <div>
+            <div class="plan-name">
+              ${esc(m.tipo || 'Refeição')}
+              ${m.horario ? `<span class="role-chip user" style="margin-left:6px">${esc(m.horario)}</span>` : ''}
+            </div>
+            <div class="plan-focus">${itens.length} ${itens.length === 1 ? 'alimento' : 'alimentos'} · ${fmt(totalKcal)} kcal · ${totalProt} g proteína</div>
+          </div>
+          ${allowLogToday ? `<button type="button" class="btn food small" data-action="log-planned-meal" data-id="${esc(m.id)}">Registrar hoje →</button>` : ''}
+        </div>
+        <div style="display:grid;gap:6px;margin-top:8px">
+          ${itens.map((it, idx) => `
+            <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--surface);padding:9px 12px">
+              <div class="t">${idx + 1}. ${esc(it.nome)} <span class="m" style="margin-left:6px">${fmt(it.gramas)} g</span></div>
+              <div class="val" style="font-size:.82rem">${fmt(it.kcal)} kcal${it.proteina ? ` · ${it.proteina}g prot` : ''}</div>
+            </div>
+          `).join('')}
+        </div>
+        ${allowEdit ? `
+        <div class="plan-actions">
+          <button type="button" class="btn ghost small" data-action="edit-planned-meal" data-id="${esc(m.id)}">Editar refeição</button>
+          <button type="button" class="btn danger small" data-action="del-planned-meal" data-id="${esc(m.id)}">Excluir</button>
+        </div>` : ''}
+      </div>`;
+    }).join('') : `<p class="empty">${allowEdit ? 'Nenhuma refeição planejada ainda. Toque em "Planejar Refeição" para montar sua dieta.' : 'Nenhuma refeição planejada ainda.'}</p>`}
+    ${mp.prescricao ? `
+    <div style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line)">
+      <div class="eyebrow" style="margin:0 0 4px">Observações da prescrição</div>
+      <div style="white-space:pre-wrap;line-height:1.5;font-size:.88rem;color:var(--text)">${esc(mp.prescricao)}</div>
+    </div>` : ''}
+  </div>`;
+}
+
+/* ---------- Tela: Configurações (Ordem: Conta, Lembretes, Treinos, Nutrição) ---------- */
 function renderAvatarHtml(size = 'sm') {
   const p = P();
   const cls = size === 'xl' ? 'avatar-slot xl' : (size === 'lg' || size === true) ? 'avatar-slot lg' : 'avatar-slot';
@@ -4125,7 +4240,7 @@ function renderConfiguracoes() {
   const mealTimes = Array.isArray(notif.mealTimes) && notif.mealTimes.length ? [...notif.mealTimes].sort() : ['08:00', '12:00', '16:00', '20:00'];
   const workoutTime = notif.workoutTime || '18:00';
 
-  // Lista principal de opções de Configurações
+  // Lista principal de opções de Configurações (Ordem: Conta, Lembretes, Treinos, Nutrição)
   const isRealAdmin = S.profile.role === 'admin';
   const currViewLabel = currentArea === 'admin'
     ? 'Painel Administrativo'
@@ -4135,23 +4250,12 @@ function renderConfiguracoes() {
     const daysCount = (S.trainingDays || []).length;
     return `
     <div class="settings-list">
-      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="treinos">
+      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="conta">
         <div class="settings-item-left">
-          <div class="settings-item-icon">${ICON.dumbbellInline}</div>
+          <div class="settings-item-icon">${ICON.user}</div>
           <div>
-            <div class="settings-item-title">Treinos</div>
-            <div class="settings-item-sub">Dias de treino na semana · ${daysCount} ${daysCount === 1 ? 'dia marcado' : 'dias marcados'}</div>
-          </div>
-        </div>
-        <span class="settings-chevron">›</span>
-      </button>
-
-      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="nutricao">
-        <div class="settings-item-left">
-          <div class="settings-item-icon">${ICON.dropInline}</div>
-          <div>
-            <div class="settings-item-title">Nutrição (Água e Alimentação)</div>
-            <div class="settings-item-sub">Meta diária de água (${fmt(waterGoal(k))} ml) e plano alimentar prescrito</div>
+            <div class="settings-item-title">Conta</div>
+            <div class="settings-item-sub">Foto de perfil, informações da conta e sair</div>
           </div>
         </div>
         <span class="settings-chevron">›</span>
@@ -4168,12 +4272,23 @@ function renderConfiguracoes() {
         <span class="settings-chevron">›</span>
       </button>
 
-      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="conta">
+      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="treinos">
         <div class="settings-item-left">
-          <div class="settings-item-icon">${ICON.user}</div>
+          <div class="settings-item-icon">${ICON.dumbbellInline}</div>
           <div>
-            <div class="settings-item-title">Conta</div>
-            <div class="settings-item-sub">Foto de perfil, informações da conta e sair</div>
+            <div class="settings-item-title">Treinos</div>
+            <div class="settings-item-sub">Dias de treino na semana · ${daysCount} ${daysCount === 1 ? 'dia marcado' : 'dias marcados'}</div>
+          </div>
+        </div>
+        <span class="settings-chevron">›</span>
+      </button>
+
+      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="nutricao">
+        <div class="settings-item-left">
+          <div class="settings-item-icon">${ICON.dropInline}</div>
+          <div>
+            <div class="settings-item-title">Nutrição (Água e Alimentação)</div>
+            <div class="settings-item-sub">Meta diária de água (${fmt(waterGoal(k))} ml) e planejamento de refeições</div>
           </div>
         </div>
         <span class="settings-chevron">›</span>
@@ -4194,10 +4309,10 @@ function renderConfiguracoes() {
   }
 
   const sectionTitleMap = {
+    conta: 'Configurações · Conta',
+    lembretes: 'Configurações · Lembretes',
     treinos: 'Configurações · Treinos',
     nutricao: 'Configurações · Nutrição',
-    lembretes: 'Configurações · Lembretes',
-    conta: 'Configurações · Conta',
     admin: 'Configurações · Administração',
   };
   const backBar = `
@@ -4245,9 +4360,11 @@ function renderConfiguracoes() {
       </form>
     </div>
 
+    ${renderPlannedMealsCard({ allowEdit: canEditMeal, allowLogToday: false })}
+
     <div class="card">
-      <h2>${ICON.fireInline} Plano Alimentar & Metas Nutricionais</h2>
-      <p class="sub">Registre um plano alimentar prescrito e, se desejar, defina metas específicas de calorias e proteínas diárias.</p>
+      <h2>${ICON.fireInline} Metas Nutricionais (Opcional)</h2>
+      <p class="sub">Se desejar sobrescrever o cálculo automático, defina metas específicas de calorias e proteína diárias.</p>
       ${!canEditMeal ? '<p class="note" style="margin:0 0 10px;color:var(--food)">Edição controlada pelo seu Personal Trainer (somente visualização).</p>' : ''}
       <form class="form" data-form="settings-meal-plan">
         <div class="row-2">
@@ -4260,13 +4377,9 @@ function renderConfiguracoes() {
             <input name="proteina_meta" type="number" min="20" max="600" step="1" value="${esc(mp.proteina_meta || '')}" placeholder="Automático: ${proteinGoal()} g" ${canEditMeal ? '' : 'disabled'} />
           </label>
         </div>
-        <label class="field">
-          <span>Plano Alimentar (Prescrição)</span>
-          <textarea name="prescricao" rows="6" placeholder="Ex.:\nCafé da manhã: 3 ovos + 2 fatias de pão integral + 1 fruta\nAlmoço: 150g frango + 150g arroz + salada à vontade\nLanche da tarde: Iogurte natural + aveia\nJantar: 150g carne magra + batata doce" ${canEditMeal ? '' : 'disabled'}>${esc(mp.prescricao || '')}</textarea>
-        </label>
         ${canEditMeal ? `
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button type="submit" class="btn food small">${ICON.check}<span>Salvar plano alimentar</span></button>
+          <button type="submit" class="btn food small">${ICON.check}<span>Salvar metas nutricionais</span></button>
         </div>` : ''}
       </form>
     </div>`;
@@ -5530,7 +5643,79 @@ const ACTIONS = {
     openWorkoutDialog(S.workouts.find(x => String(x.id) === String(id)));
   },
   'add-ex-row': () => addExRow(),
-  'del-ex-row': (id, btn) => btn.closest('.ex-row, .proto-row')?.remove(),
+  'del-ex-row': (id, btn) => btn.closest('.ex-row, .proto-row, .meal-plan-row')?.remove(),
+  'new-planned-meal': () => {
+    if (!hasStudentPermission('canEditMealPlan')) {
+      return toast('Apenas seu Personal Trainer pode planejar ou editar refeições.');
+    }
+    openMealPlanDialog(null);
+  },
+  'edit-planned-meal': id => {
+    if (!hasStudentPermission('canEditMealPlan')) {
+      return toast('Apenas seu Personal Trainer pode editar refeições planejadas.');
+    }
+    const list = Array.isArray(S.profile.mealPlan?.refeicoes) ? S.profile.mealPlan.refeicoes : [];
+    const found = list.find(x => String(x.id) === String(id));
+    if (!found) return toast('Refeição não encontrada.');
+    openMealPlanDialog(found);
+  },
+  'del-planned-meal': id => {
+    if (!hasStudentPermission('canEditMealPlan')) {
+      return toast('Apenas seu Personal Trainer pode excluir refeições planejadas.');
+    }
+    const mp = S.profile.mealPlan || {};
+    const list = Array.isArray(mp.refeicoes) ? mp.refeicoes : [];
+    const found = list.find(x => String(x.id) === String(id));
+    if (!found || !confirm(`Excluir "${found.tipo}" (${found.horario || ''}) do planejamento?`)) return;
+    S.profile.mealPlan = {
+      ...mp,
+      refeicoes: list.filter(x => String(x.id) !== String(id)),
+      atualizado_em: new Date().toISOString(),
+    };
+    commit('Refeição removida do planejamento');
+  },
+  'log-planned-meal': async id => {
+    if (!hasStudentPermission('canLogMeals')) {
+      return toast('Seu Personal Trainer desativou o registro de refeições.');
+    }
+    const list = Array.isArray(S.profile.mealPlan?.refeicoes) ? S.profile.mealPlan.refeicoes : [];
+    const planned = list.find(x => String(x.id) === String(id));
+    if (!planned || !Array.isArray(planned.itens) || !planned.itens.length) {
+      return toast('Refeição sem alimentos cadastrados.');
+    }
+    const before = score().total;
+    const hora = timeNow();
+    const tipoLog = MEAL_TYPES.includes(planned.tipo) ? planned.tipo : 'Lanche';
+    for (const it of planned.itens) {
+      const entry = {
+        id: uid(),
+        tipo: tipoLog,
+        nome: `${it.nome} (${it.gramas}g)`,
+        kcal: Math.round(Number(it.kcal) || 0),
+        prot: Number(it.proteina) || 0,
+        hora,
+      };
+      today().meals.push(entry);
+      if (sb && currentUserId) {
+        try {
+          const { data } = await sb.from('nutrition_logs').insert({
+            user_id: currentUserId,
+            data: dkey(),
+            hora: entry.hora,
+            tipo: entry.tipo,
+            nome: entry.nome,
+            kcal: entry.kcal,
+            prot: entry.prot,
+          }).select().single();
+          if (data?.id) entry.id = data.id;
+        } catch (e) { /* salva local */ }
+      }
+    }
+    const gained = score().total - before;
+    commit(`${planned.tipo} registrado hoje${gained > 0 ? ` · +${gained} pts` : ''}`);
+  },
+  'add-mp-row': () => addMealPlanRow(),
+  'close-meal-plan-dialog': () => $('#meal-plan-dialog')?.close(),
   'close-dialog': () => $('#workout-dialog').close(),
   'open-class-workouts': id => {
     if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos da turma.');
@@ -6015,6 +6200,79 @@ function openProtocolDialog(pr = null) {
   }
   $('#protocol-dialog').showModal();
   f.nome.focus();
+}
+
+function updateMealPlanRowCalc(rowEl) {
+  if (!rowEl) return;
+  const foodId = rowEl.querySelector('select[name="mp-food"]')?.value || '';
+  const grams = Number(rowEl.querySelector('input[name="mp-grams"]')?.value) || 0;
+  const calcEl = rowEl.querySelector('.meal-plan-row-calc');
+  if (!calcEl) return;
+  const food = foodsCatalog.find(f => String(f.id) === String(foodId) || String(f.nome) === String(foodId));
+  if (!food || grams <= 0) {
+    calcEl.textContent = '0 kcal';
+    return;
+  }
+  const kcal = Math.round((grams / 100) * (Number(food.kcal_100g) || 0));
+  const prot = +((grams / 100) * (Number(food.proteina_100g) || 0)).toFixed(1);
+  calcEl.textContent = `${fmt(kcal)} kcal · ${prot}g P`;
+}
+
+function addMealPlanRow(item = { food_id: '', nome: '', gramas: '' }) {
+  const rowsWrap = $('#mp-rows');
+  if (!rowsWrap) return;
+  const sortedFoods = [...foodsCatalog].sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' }));
+  const selectedKey = item.food_id
+    || (item.nome ? (sortedFoods.find(f => f.nome.toLowerCase() === String(item.nome).toLowerCase())?.id || '') : '');
+
+  const row = document.createElement('div');
+  row.className = 'meal-plan-row';
+  row.innerHTML = `
+    <select name="mp-food" aria-label="Alimento do banco" required>
+      <option value="">— Selecione o alimento —</option>
+      ${sortedFoods.map(f => `<option value="${esc(f.id)}" ${String(selectedKey) === String(f.id) ? 'selected' : ''}>${esc(f.nome)} (${Math.round(Number(f.kcal_100g) || 0)} kcal/100g)</option>`).join('')}
+    </select>
+    <input name="mp-grams" type="number" min="1" max="3000" step="1" value="${esc(item.gramas || '')}" placeholder="Gramas (g)" aria-label="Quantidade em gramas" required />
+    <span class="meal-plan-row-calc">0 kcal</span>
+    <button type="button" class="icon-btn" data-action="del-ex-row" aria-label="Remover alimento">${ICON.trash}</button>`;
+  rowsWrap.appendChild(row);
+  updateMealPlanRowCalc(row);
+}
+
+function openMealPlanDialog(plannedMeal = null) {
+  const f = $('#meal-plan-form');
+  if (!f) return;
+  f.reset();
+  $('#meal-plan-dialog-title').textContent = plannedMeal ? 'Editar Refeição Planejada' : 'Planejar Refeição';
+  f.mpid.value = plannedMeal?.id || '';
+
+  // Horários cadastrados nos Lembretes de Alimentação
+  const notifTimes = Array.isArray(S.notifications?.mealTimes) && S.notifications.mealTimes.length
+    ? [...S.notifications.mealTimes].sort()
+    : ['08:00', '12:00', '16:00', '20:00'];
+  const allTimes = [...new Set([
+    ...notifTimes,
+    ...(plannedMeal?.horario ? [plannedMeal.horario] : []),
+  ])].sort();
+
+  const hSel = $('#mp-horario');
+  if (hSel) {
+    hSel.innerHTML = '<option value="">— Selecione o horário —</option>' +
+      allTimes.map(t => `<option value="${esc(t)}" ${plannedMeal?.horario === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  }
+
+  const tSel = $('#mp-tipo');
+  if (tSel) {
+    tSel.innerHTML = '<option value="">— Selecione o tipo —</option>' +
+      PLANNED_MEAL_TYPES.map(t => `<option value="${esc(t)}" ${plannedMeal?.tipo === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
+  }
+
+  const rowsWrap = $('#mp-rows');
+  if (rowsWrap) rowsWrap.innerHTML = '';
+  const itens = Array.isArray(plannedMeal?.itens) && plannedMeal.itens.length ? plannedMeal.itens : [undefined];
+  itens.forEach(it => addMealPlanRow(it));
+
+  $('#meal-plan-dialog').showModal();
 }
 
 function openAiWorkoutDialog(targetUserId = '', targetStudentName = '') {
@@ -6701,7 +6959,6 @@ const FORMS = {
     }
     const kcalRaw = (f.kcal_meta?.value || '').trim();
     const protRaw = (f.proteina_meta?.value || '').trim();
-    const prescricao = (f.prescricao?.value || '').trim();
     const kcal_meta = kcalRaw ? Math.round(Number(kcalRaw)) : null;
     const proteina_meta = protRaw ? Math.round(Number(protRaw)) : null;
     if (kcal_meta != null && (kcal_meta < 800 || kcal_meta > 10000)) {
@@ -6710,13 +6967,69 @@ const FORMS = {
     if (proteina_meta != null && (proteina_meta < 20 || proteina_meta > 600)) {
       return toast('Informe uma meta de proteína entre 20 g e 600 g.');
     }
+    const prev = S.profile.mealPlan || {};
     S.profile.mealPlan = {
+      ...prev,
       kcal_meta,
       proteina_meta,
-      prescricao,
+      ...(f.prescricao ? { prescricao: (f.prescricao.value || '').trim() } : {}),
       atualizado_em: new Date().toISOString(),
     };
-    commit('Plano alimentar e metas nutricionais salvos');
+    commit('Metas nutricionais salvas');
+  },
+
+  'meal-plan-item': async f => {
+    if (!hasStudentPermission('canEditMealPlan')) {
+      return toast('Apenas seu Personal Trainer pode planejar ou editar refeições.');
+    }
+    const mpid = (f.mpid?.value || '').trim();
+    const horario = (f.horario?.value || '').trim();
+    const tipo = (f.tipo?.value || '').trim();
+    if (!horario) return toast('Selecione o horário da refeição.');
+    if (!tipo) return toast('Selecione o tipo de refeição.');
+
+    const itens = $$('.meal-plan-row', f).map(row => {
+      const foodId = (row.querySelector('select[name="mp-food"]')?.value || '').trim();
+      const gramas = Math.round(Number(row.querySelector('input[name="mp-grams"]')?.value) || 0);
+      const food = foodsCatalog.find(x => String(x.id) === String(foodId) || String(x.nome) === String(foodId));
+      if (!food || gramas <= 0) return null;
+      const kcal100 = Number(food.kcal_100g) || 0;
+      const prot100 = Number(food.proteina_100g) || 0;
+      return {
+        food_id: food.id,
+        nome: food.nome,
+        gramas,
+        kcal_100g: kcal100,
+        proteina_100g: prot100,
+        kcal: Math.round((gramas / 100) * kcal100),
+        proteina: +((gramas / 100) * prot100).toFixed(1),
+      };
+    }).filter(Boolean);
+
+    if (!itens.length) {
+      return toast('Adicione pelo menos um alimento do banco com a quantidade em gramas.');
+    }
+
+    const prev = S.profile.mealPlan || {};
+    const list = Array.isArray(prev.refeicoes) ? [...prev.refeicoes] : [];
+    const existingIdx = mpid ? list.findIndex(x => String(x.id) === String(mpid)) : -1;
+    const mealObj = {
+      id: existingIdx >= 0 ? list[existingIdx].id : uid(),
+      horario,
+      tipo,
+      itens,
+    };
+    if (existingIdx >= 0) list[existingIdx] = mealObj;
+    else list.push(mealObj);
+    list.sort((a, b) => String(a.horario || '').localeCompare(String(b.horario || '')));
+
+    S.profile.mealPlan = {
+      ...prev,
+      refeicoes: list,
+      atualizado_em: new Date().toISOString(),
+    };
+    $('#meal-plan-dialog')?.close();
+    commit(existingIdx >= 0 ? `${tipo} atualizado` : `${tipo} adicionado ao planejamento`);
   },
 
   'trainer-save-student-permissions': async f => {
@@ -7157,9 +7470,23 @@ document.addEventListener('input', e => {
       if (preview) preview.innerHTML = ExerciseMediaPlayer(url, title);
     }, 250);
   }
+  if (e.target.matches('input[name="mp-grams"]')) {
+    const row = e.target.closest('.meal-plan-row');
+    if (row) updateMealPlanRowCalc(row);
+  }
 });
 
 document.addEventListener('change', async e => {
+  if (e.target.matches('select[name="mp-food"]')) {
+    const row = e.target.closest('.meal-plan-row');
+    if (row) {
+      updateMealPlanRowCalc(row);
+      const gramsInput = row.querySelector('input[name="mp-grams"]');
+      if (gramsInput && !gramsInput.value) gramsInput.focus();
+    }
+    return;
+  }
+
   // 0a. Protocolo de Treino: filtro dinâmico por Tipo / Esporte / Grupo Muscular -> Exercícios do banco
   if (e.target.id === 'proto-tipo' || e.target.id === 'proto-esporte') {
     refreshProtoDialogRows();

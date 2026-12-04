@@ -949,6 +949,77 @@ alter table public.profiles
   add column if not exists meal_plan jsonb not null default '{}'::jsonb,
   add column if not exists student_permissions jsonb not null default '{}'::jsonb;
 
+-- =========================================================================
+-- ATUALIZAÇÃO: Catálogo de Alimentos (foods_catalog) para Planejar Refeição
+-- =========================================================================
+create table if not exists public.foods_catalog (
+  id uuid primary key default gen_random_uuid(),
+  nome text not null,
+  categoria text not null default 'Geral',
+  kcal_100g numeric not null default 0,
+  proteina_100g numeric not null default 0,
+  carbo_100g numeric not null default 0,
+  gordura_100g numeric not null default 0,
+  ativo boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_foods_catalog_nome on public.foods_catalog (nome);
+
+alter table public.foods_catalog enable row level security;
+
+drop policy if exists "foods_catalog_select_all" on public.foods_catalog;
+create policy "foods_catalog_select_all" on public.foods_catalog
+for select to authenticated
+using (true);
+
+drop policy if exists "foods_catalog_manage_staff" on public.foods_catalog;
+create policy "foods_catalog_manage_staff" on public.foods_catalog
+for all to authenticated
+using (
+  public.is_admin()
+  or exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'trainer')
+)
+with check (
+  public.is_admin()
+  or exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'trainer')
+);
+
+insert into public.foods_catalog (nome, categoria, kcal_100g, proteina_100g, carbo_100g, gordura_100g)
+select * from (values
+  ('Arroz branco cozido', 'Carboidratos', 128, 2.5, 28.1, 0.2),
+  ('Arroz integral cozido', 'Carboidratos', 124, 2.6, 25.8, 1.0),
+  ('Feijão carioca cozido', 'Leguminosas', 76, 4.8, 13.6, 0.5),
+  ('Peito de frango grelhado', 'Proteínas', 159, 32.0, 0.0, 2.5),
+  ('Patinho bovino moído cozido', 'Proteínas', 219, 35.9, 0.0, 7.3),
+  ('Ovo de galinha cozido', 'Proteínas', 146, 13.3, 0.6, 9.5),
+  ('Tilápia grelhada', 'Proteínas', 128, 26.2, 0.0, 2.7),
+  ('Atum em água', 'Proteínas', 116, 25.5, 0.0, 0.8),
+  ('Whey Protein concentrado', 'Suplementos', 400, 80.0, 8.0, 5.0),
+  ('Batata-doce cozida', 'Carboidratos', 77, 0.6, 18.4, 0.1),
+  ('Batata inglesa cozida', 'Carboidratos', 52, 1.2, 11.9, 0.0),
+  ('Mandioca cozida', 'Carboidratos', 125, 0.6, 30.1, 0.3),
+  ('Macarrão cozido', 'Carboidratos', 131, 5.0, 25.0, 1.1),
+  ('Pão integral', 'Carboidratos', 253, 9.4, 49.9, 3.7),
+  ('Pão francês', 'Carboidratos', 300, 8.0, 58.6, 3.1),
+  ('Aveia em flocos', 'Carboidratos', 394, 13.9, 66.6, 8.5),
+  ('Tapioca (goma hidratada)', 'Carboidratos', 240, 0.0, 60.0, 0.0),
+  ('Banana prata', 'Frutas', 98, 1.3, 26.0, 0.1),
+  ('Maçã', 'Frutas', 56, 0.3, 15.2, 0.0),
+  ('Mamão papaia', 'Frutas', 40, 0.5, 10.4, 0.1),
+  ('Leite desnatado', 'Laticínios', 35, 3.4, 5.0, 0.1),
+  ('Leite integral', 'Laticínios', 61, 3.2, 4.7, 3.3),
+  ('Iogurte natural integral', 'Laticínios', 51, 4.1, 1.9, 3.0),
+  ('Queijo minas frescal', 'Laticínios', 264, 17.4, 3.2, 20.2),
+  ('Pasta de amendoim integral', 'Gorduras boas', 588, 25.0, 20.0, 50.0),
+  ('Abacate', 'Gorduras boas', 96, 1.2, 6.0, 8.4),
+  ('Azeite de oliva extravirgem', 'Gorduras boas', 884, 0.0, 0.0, 100.0),
+  ('Salada verde mista', 'Vegetais', 18, 1.4, 3.0, 0.2),
+  ('Brócolis cozido', 'Vegetais', 25, 2.1, 4.4, 0.5)
+) as seed(nome, categoria, kcal_100g, proteina_100g, carbo_100g, gordura_100g)
+where not exists (select 1 from public.foods_catalog limit 1);
+
+
 
 
 

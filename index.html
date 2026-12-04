@@ -367,6 +367,33 @@
     </div>
   </dialog>
 
+  <!-- Diálogo de Planejar Refeição (Horário dos Lembretes + Tipo + Alimentos do banco em gramas) -->
+  <dialog id="meal-plan-dialog" class="dialog" style="width:min(660px,calc(100vw - 20px))">
+    <form id="meal-plan-form" method="dialog" data-form="meal-plan-item">
+      <h2 id="meal-plan-dialog-title">Planejar Refeição</h2>
+      <p class="sub" style="margin-bottom:4px">Escolha o horário (dos seus Lembretes), o tipo de refeição e os alimentos do banco de dados com a quantidade em gramas.</p>
+      <input type="hidden" name="mpid" />
+      <div class="row-2">
+        <label class="field">
+          <span>Horário (Lembretes) *</span>
+          <select name="horario" id="mp-horario" required></select>
+        </label>
+        <label class="field">
+          <span>Tipo de Refeição *</span>
+          <select name="tipo" id="mp-tipo" required></select>
+        </label>
+      </div>
+      <div id="mp-rows" class="ex-rows"></div>
+      <div>
+        <button type="button" class="btn ghost small" data-action="add-mp-row">+ Adicionar alimento do banco</button>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" data-action="close-meal-plan-dialog">Cancelar</button>
+        <button type="submit" class="btn food">Salvar refeição</button>
+      </div>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- SDK oficial @supabase/supabase-js -->
