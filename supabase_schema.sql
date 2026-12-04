@@ -940,6 +940,16 @@ alter table public.workout_protocols
 alter table public.workout_exercises
   add column if not exists observacoes text not null default '';
 
+-- =========================================================================
+-- ATUALIZAÇÃO: Configurações de Nutrição (Meta de Água + Plano Alimentar)
+-- e Permissões Individuais do Aluno gerenciadas pelo Personal
+-- =========================================================================
+alter table public.profiles
+  add column if not exists water_goal_custom integer,
+  add column if not exists meal_plan jsonb not null default '{}'::jsonb,
+  add column if not exists student_permissions jsonb not null default '{}'::jsonb;
+
+
 
 
 

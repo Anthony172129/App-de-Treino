@@ -1064,7 +1064,15 @@ async function syncProfileToSupabase() {
       training_days: S.trainingDays || [1, 2, 3, 4, 5, 6],
       last_workout_at: Number(S.lastWorkoutAt) || 0,
       missed_reasons: S.missedReasons || [],
-      notifications: { ...(S.notifications || {}), avatarUrl: p.avatarUrl || '', esporte: p.esporte || '', sportPlanEnabled: Boolean(p.sportPlanEnabled) },
+      notifications: {
+        ...(S.notifications || {}),
+        avatarUrl: p.avatarUrl || '',
+        esporte: p.esporte || '',
+        sportPlanEnabled: Boolean(p.sportPlanEnabled),
+        waterGoalCustom: p.waterGoalCustom || null,
+        mealPlan: p.mealPlan || {},
+        studentPermissions: getStudentPermissions(p),
+      },
       configurado: Boolean(p.configurado),
     };
     const notif = S.notifications || {};
@@ -1098,6 +1106,9 @@ async function syncProfileToSupabase() {
       workout_reminder_enabled: workoutEnabled,
       workout_reminder_time: workoutTimeSql,
       trainer_ai_prompt: p.trainerAiPrompt || '',
+      water_goal_custom: p.waterGoalCustom ? Number(p.waterGoalCustom) : null,
+      meal_plan: p.mealPlan || {},
+      student_permissions: getStudentPermissions(p),
     });
     // Fallback caso o usuário ainda não tenha rodado o ALTER TABLE no banco
     if (error && /column|schema cache/i.test(error.message || '')) {
@@ -1162,6 +1173,9 @@ async function fetchUserDataFromSupabase(userId, email) {
         esporte: pf.esporte || pf.notifications?.esporte || '',
         sportPlanEnabled: Boolean(pf.sport_plan_enabled ?? pf.notifications?.sportPlanEnabled ?? false),
         trainerAiPrompt: pf.trainer_ai_prompt || pf.notifications?.trainerAiPrompt || '',
+        waterGoalCustom: pf.water_goal_custom != null ? Number(pf.water_goal_custom) : (pf.notifications?.waterGoalCustom ? Number(pf.notifications.waterGoalCustom) : null),
+        mealPlan: (pf.meal_plan && Object.keys(pf.meal_plan).length) ? pf.meal_plan : (pf.notifications?.mealPlan || {}),
+        studentPermissions: getStudentPermissions(pf),
         nascimento: pf.nascimento && pf.nascimento.dia && pf.nascimento.mes && pf.nascimento.ano ? pf.nascimento : null,
         sexo: pf.sexo || '',
         idade: pf.idade != null ? Number(pf.idade) : null,
@@ -1503,6 +1517,30 @@ async function fetchAllProfilesForAdminOrTrainer() {
 const peek = (k = dkey()) => S.log[k] || EMPTY_DAY();
 const today = () => (S.log[dkey()] ||= EMPTY_DAY());
 
+/* ---------- Permissões do Aluno (gerenciadas pelo Personal) ---------- */
+const DEFAULT_STUDENT_PERMISSIONS = {
+  canEditWaterGoal: false,      // Alterar meta diária de água (Configurações → Nutrição)
+  canEditMealPlan: false,       // Registrar/editar plano alimentar e metas nutricionais (Configurações → Nutrição)
+  canEditTrainingDays: true,    // Alterar dias de treino na semana (Configurações → Treinos)
+  canLogMeals: true,            // Registrar refeições/alimentos do dia (aba Nutrição)
+  canAddMeasures: false,        // Registrar novas medidas corporais (aba Medidas)
+  canEditProfileData: false,    // Editar dados pessoais / perfil
+};
+
+function getStudentPermissions(profileObj) {
+  const raw = profileObj?.studentPermissions
+    || profileObj?.student_permissions
+    || profileObj?.notifications?.studentPermissions
+    || {};
+  return { ...DEFAULT_STUDENT_PERMISSIONS, ...(typeof raw === 'object' && raw ? raw : {}) };
+}
+
+function hasStudentPermission(key) {
+  if (getEffectiveRole() !== 'user') return true;
+  const perms = getStudentPermissions(S.profile);
+  return Boolean(perms[key]);
+}
+
 /* ---------- Cálculos & Hidratação Científica ---------- */
 const P = () => S.profile;
 function bmr() {
@@ -1514,11 +1552,21 @@ function bmr() {
 }
 const tdee = () => Math.round(bmr() * (Number(P().atividade) || 1.55));
 function kcalGoal() {
+  const customKcal = Number(P().mealPlan?.kcal_meta);
+  if (customKcal >= 800 && customKcal <= 10000) return Math.round(customKcal);
   const adj = { perder: -500, manter: 0, ganhar: 300 }[P().objetivo] || 0;
   return Math.max(P().sexo === 'f' ? 1200 : 1500, tdee() + adj);
 }
-const proteinGoal = () => Math.round((Number(P().peso) || 70) * (P().objetivo === 'manter' ? 1.6 : 2));
-const basalWaterGoal = () => Math.round(((Number(P().peso) || 70) * 35) / 50) * 50;
+const proteinGoal = () => {
+  const customProt = Number(P().mealPlan?.proteina_meta);
+  if (customProt >= 20 && customProt <= 600) return Math.round(customProt);
+  return Math.round((Number(P().peso) || 70) * (P().objetivo === 'manter' ? 1.6 : 2));
+};
+const basalWaterGoal = () => {
+  const customWater = Number(P().waterGoalCustom);
+  if (customWater >= 500 && customWater <= 15000) return Math.round(customWater);
+  return Math.round(((Number(P().peso) || 70) * 35) / 50) * 50;
+};
 
 function workoutSweatWaterMl(min = 60, met = 5) {
   const intensityFactor = met >= 7.5 ? 0.15 : 0.12;
@@ -2776,8 +2824,8 @@ function renderAlunos() {
       const stName = st.nome || st.email || 'Aluno';
       const stSport = st.esporte || st.notifications?.esporte || '';
       const missing = getStudentMissingInfo(st, stMeasures, stWorkouts, stSportWorkoutsAll);
-      const activeSection = ['dados', 'medidas', 'treinos'].includes(editingStudentSection) ? editingStudentSection : 'dados';
-      const activeSectionIdx = ['dados', 'medidas', 'treinos'].indexOf(activeSection);
+      const activeSection = ['dados', 'medidas', 'treinos', 'permissoes'].includes(editingStudentSection) ? editingStudentSection : 'dados';
+      const activeSectionIdx = ['dados', 'medidas', 'treinos', 'permissoes'].indexOf(activeSection);
 
       // --- Painel 1: DADOS ---
       const dob = st.nascimento && st.nascimento.dia && st.nascimento.mes && st.nascimento.ano ? st.nascimento : null;
@@ -3055,13 +3103,108 @@ function renderAlunos() {
       </div>
       ${activeStTab === 'resumo' ? resumoGeralView : activeStTab === 'fisico' ? treinosFisicosView : treinosEsportivosView}`;
 
+      // --- Painel 4: PERMISSÕES (Controle do Personal sobre o que o aluno pode editar/fazer) ---
+      const stPerms = getStudentPermissions(st);
+      const stWaterCustom = st.water_goal_custom != null ? Number(st.water_goal_custom) : (st.notifications?.waterGoalCustom ? Number(st.notifications.waterGoalCustom) : '');
+      const stMealPlan = (st.meal_plan && Object.keys(st.meal_plan).length) ? st.meal_plan : (st.notifications?.mealPlan || {});
+
+      const permItems = [
+        {
+          key: 'canEditWaterGoal',
+          title: 'Alterar meta diária de Água',
+          desc: 'Permite que o aluno edite sua meta de água em Configurações → Nutrição.',
+        },
+        {
+          key: 'canEditMealPlan',
+          title: 'Registrar / editar Plano Alimentar',
+          desc: 'Permite que o aluno altere o plano alimentar, meta de calorias e meta de proteína em Configurações → Nutrição.',
+        },
+        {
+          key: 'canEditTrainingDays',
+          title: 'Alterar Dias de Treino na semana',
+          desc: 'Permite que o aluno escolha seus dias de treino e descanso em Configurações → Treinos.',
+        },
+        {
+          key: 'canLogMeals',
+          title: 'Registrar refeições do dia',
+          desc: 'Permite que o aluno adicione alimentos e calorias na aba Nutrição.',
+        },
+        {
+          key: 'canAddMeasures',
+          title: 'Registrar novas Medidas corporais',
+          desc: 'Permite que o aluno lance novas avaliações de peso e medidas na aba Medidas.',
+        },
+        {
+          key: 'canEditProfileData',
+          title: 'Editar dados pessoais',
+          desc: 'Permite que o aluno altere informações do próprio perfil.',
+        },
+      ];
+
+      const permissoesPane = `
+      <div class="card">
+        <h2>${ICON.shield} Permissões de ${esc(stName)}</h2>
+        <p class="sub">Defina o que este aluno pode editar ou fazer dentro do aplicativo. Alterações bloqueadas ficam em modo somente leitura para o aluno.</p>
+        <form class="form" data-form="trainer-save-student-permissions">
+          <input type="hidden" name="student_id" value="${esc(st.id)}" />
+          <div style="display:grid;gap:10px">
+            ${permItems.map(it => `
+              <div class="reminder-card" style="padding:12px 14px">
+                <div class="reminder-head" style="margin:0">
+                  <div style="min-width:0">
+                    <div style="font-weight:600;font-size:.92rem">${esc(it.title)}</div>
+                    <p class="note" style="margin:2px 0 0">${esc(it.desc)}</p>
+                  </div>
+                  <label class="switch" title="${esc(it.title)}">
+                    <input type="checkbox" name="${esc(it.key)}" ${stPerms[it.key] ? 'checked' : ''} />
+                    <span class="switch-track"></span>
+                  </label>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+          <div style="margin-top:4px">
+            <button type="submit" class="btn primary">${ICON.check}<span>Salvar permissões do aluno</span></button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>${ICON.dropInline} Prescrição de Água & Plano Alimentar para ${esc(stName)}</h2>
+        <p class="sub">Defina diretamente a meta de água e o plano alimentar deste aluno. Ele visualizará em <b>Configurações → Nutrição</b> e na aba <b>Nutrição</b>.</p>
+        <form class="form" data-form="trainer-save-student-nutrition">
+          <input type="hidden" name="student_id" value="${esc(st.id)}" />
+          <div class="row-2">
+            <label class="field">
+              <span>Meta diária de Água (ml) — opcional</span>
+              <input name="water_goal_custom" type="number" min="500" max="15000" step="50" value="${esc(stWaterCustom)}" placeholder="Vazio = cálculo automático (35 ml/kg)" />
+            </label>
+            <label class="field">
+              <span>Meta de Calorias (kcal/dia) — opcional</span>
+              <input name="kcal_meta" type="number" min="800" max="10000" step="10" value="${esc(stMealPlan.kcal_meta || '')}" placeholder="Vazio = cálculo automático" />
+            </label>
+          </div>
+          <label class="field">
+            <span>Meta de Proteína (g/dia) — opcional</span>
+            <input name="proteina_meta" type="number" min="20" max="600" step="1" value="${esc(stMealPlan.proteina_meta || '')}" placeholder="Vazio = cálculo automático" />
+          </label>
+          <label class="field">
+            <span>Plano Alimentar / Prescrição Nutricional</span>
+            <textarea name="prescricao" rows="5" placeholder="Ex.:\nCafé da manhã: 3 ovos + 2 fatias de pão integral + 1 fruta\nAlmoço: 150g frango + 150g arroz + salada à vontade\nLanche: Iogurte natural + aveia\nJantar: 150g patinho + batata doce">${esc(stMealPlan.prescricao || '')}</textarea>
+          </label>
+          <div>
+            <button type="submit" class="btn primary">${ICON.check}<span>Salvar Nutrição do aluno</span></button>
+          </div>
+        </form>
+      </div>`;
+
       return `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
         <button type="button" class="btn ghost small" data-action="close-student-editor">← Voltar para Meus Alunos</button>
         <div class="note" style="margin:0">Editando: <b style="color:var(--text)">${esc(stName)}</b></div>
       </div>
 
-      <div class="top-tabs" id="student-editor-top-tabs" role="tablist" aria-label="Seções do Aluno">
+      <div class="top-tabs admin-top-tabs" id="student-editor-top-tabs" role="tablist" aria-label="Seções do Aluno">
         <button type="button" class="top-tab ${activeSection === 'dados' ? 'active' : ''}" data-action="set-student-section" data-id="dados">
           ${ICON.user}<span>Dados</span>${missing.dadosMissing ? '<span class="pending-dot" title="Dados incompletos"></span>' : ''}
         </button>
@@ -3071,13 +3214,17 @@ function renderAlunos() {
         <button type="button" class="top-tab ${activeSection === 'treinos' ? 'active' : ''}" data-action="set-student-section" data-id="treinos">
           ${ICON.dumbbellInline}<span>Treinos</span>${missing.treinosMissing ? '<span class="pending-dot" title="Treinos em branco"></span>' : ''}
         </button>
+        <button type="button" class="top-tab ${activeSection === 'permissoes' ? 'active' : ''}" data-action="set-student-section" data-id="permissoes">
+          ${ICON.shield}<span>Permissões</span>
+        </button>
       </div>
 
-      <div class="swipe-viewport" data-swipe-group="student-editor" data-swipe-count="3" data-swipe-index="${activeSectionIdx}">
-        <div class="swipe-track" id="student-editor-swipe-track" style="width:300%;transform:translate3d(-${activeSectionIdx * 33.333333}%,0,0)">
-          <div class="swipe-pane" style="width:33.333333%">${dadosPane}</div>
-          <div class="swipe-pane" style="width:33.333333%">${medidasPane}</div>
-          <div class="swipe-pane" style="width:33.333333%">${treinosPane}</div>
+      <div class="swipe-viewport" data-swipe-group="student-editor" data-swipe-count="4" data-swipe-index="${activeSectionIdx}">
+        <div class="swipe-track" id="student-editor-swipe-track" style="width:400%;transform:translate3d(-${activeSectionIdx * 25}%,0,0)">
+          <div class="swipe-pane" style="width:25%">${dadosPane}</div>
+          <div class="swipe-pane" style="width:25%">${medidasPane}</div>
+          <div class="swipe-pane" style="width:25%">${treinosPane}</div>
+          <div class="swipe-pane" style="width:25%">${permissoesPane}</div>
         </div>
       </div>`;
     }
@@ -3302,21 +3449,14 @@ function renderInicio() {
       <div class="week">${week}</div>
     </div>
   </div>
-  <div class="grid-2">
-    <div class="card">
-      <div class="streak">
-        <div class="flame ${st ? 'on' : ''}">${ICON.fire}</div>
-        <div><div class="num">${st} ${st === 1 ? 'dia' : 'dias'}</div>
-          <div class="txt">de treino seguidos sem falta · recorde: ${Math.max(S.bestStreak || 0, st)}</div></div>
-      </div>
-      <div class="heat">${heat}</div>
-      <div class="legend"><span><i style="background:var(--lime)"></i>Treinou</span><span><i style="background:hsl(356 80% 64% / .3)"></i>Faltou</span><span><i style="box-shadow:inset 0 0 0 1px var(--line)"></i>Descanso</span></div>
+  <div class="card">
+    <div class="streak">
+      <div class="flame ${st ? 'on' : ''}">${ICON.fire}</div>
+      <div><div class="num">${st} ${st === 1 ? 'dia' : 'dias'}</div>
+        <div class="txt">de treino seguidos sem falta · recorde: ${Math.max(S.bestStreak || 0, st)}</div></div>
     </div>
-    <div class="card" style="align-content:start">
-      <h2>Dias de treino na semana</h2>
-      <p class="sub">Os dias desmarcados são descanso: não quebram sua sequência e garantem os pontos de treino.</p>
-      <div class="chips">${DAYS_SHORT.map((d, i) => `<button class="chip ${S.trainingDays.includes(i) ? 'on' : ''}" data-action="toggle-day" data-id="${i}" id="day-${i}">${d}</button>`).join('')}</div>
-    </div>
+    <div class="heat">${heat}</div>
+    <div class="legend"><span><i style="background:var(--lime)"></i>Treinou</span><span><i style="background:hsl(356 80% 64% / .3)"></i>Faltou</span><span><i style="box-shadow:inset 0 0 0 1px var(--line)"></i>Descanso</span></div>
   </div>`;
 }
 
@@ -3938,7 +4078,13 @@ function renderNutricao() {
       </div>
       <p class="note">Objetivo atual: ${objetivo}. Para ganhar os 30 pontos de alimentação, fique entre 90% e 110% da meta.</p>
     </div>
-  </div>`;
+  </div>
+  ${P().mealPlan?.prescricao ? `
+  <div class="card">
+    <h2>${ICON.fireInline} Plano Alimentar Prescrito</h2>
+    <p class="sub">Prescrição configurada em <b>Configurações → Nutrição</b>.</p>
+    <div style="white-space:pre-wrap;line-height:1.55;font-size:.92rem;color:var(--text);padding:12px 14px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line)">${esc(P().mealPlan.prescricao)}</div>
+  </div>` : ''}`;
 
   const activeTab = ['resumo', 'agua', 'calorias'].includes(nutriTab) ? nutriTab : 'resumo';
   const activeIdx = ['resumo', 'agua', 'calorias'].indexOf(activeTab);
@@ -3986,8 +4132,31 @@ function renderConfiguracoes() {
     : (adminPreviewRole === 'trainer' ? 'Personal Trainer' : 'Aluno');
   if (!settingsTab) {
     const activeRemindersCount = [waterOn, mealOn, workoutOn].filter(Boolean).length;
+    const daysCount = (S.trainingDays || []).length;
     return `
     <div class="settings-list">
+      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="treinos">
+        <div class="settings-item-left">
+          <div class="settings-item-icon">${ICON.dumbbellInline}</div>
+          <div>
+            <div class="settings-item-title">Treinos</div>
+            <div class="settings-item-sub">Dias de treino na semana · ${daysCount} ${daysCount === 1 ? 'dia marcado' : 'dias marcados'}</div>
+          </div>
+        </div>
+        <span class="settings-chevron">›</span>
+      </button>
+
+      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="nutricao">
+        <div class="settings-item-left">
+          <div class="settings-item-icon">${ICON.dropInline}</div>
+          <div>
+            <div class="settings-item-title">Nutrição (Água e Alimentação)</div>
+            <div class="settings-item-sub">Meta diária de água (${fmt(waterGoal(k))} ml) e plano alimentar prescrito</div>
+          </div>
+        </div>
+        <span class="settings-chevron">›</span>
+      </button>
+
       <button type="button" class="settings-item" data-action="set-settings-tab" data-id="lembretes">
         <div class="settings-item-left">
           <div class="settings-item-icon">${ICON.bell}</div>
@@ -4025,6 +4194,8 @@ function renderConfiguracoes() {
   }
 
   const sectionTitleMap = {
+    treinos: 'Configurações · Treinos',
+    nutricao: 'Configurações · Nutrição',
     lembretes: 'Configurações · Lembretes',
     conta: 'Configurações · Conta',
     admin: 'Configurações · Administração',
@@ -4034,6 +4205,72 @@ function renderConfiguracoes() {
     <button type="button" class="btn ghost small" data-action="set-settings-tab" data-id="menu">← Voltar para Configurações</button>
     <span class="note" style="margin:0">${sectionTitleMap[settingsTab] || 'Configurações'}</span>
   </div>`;
+
+  if (settingsTab === 'treinos') {
+    const canEditDays = hasStudentPermission('canEditTrainingDays');
+    return `
+    ${backBar}
+    <div class="card">
+      <h2>${ICON.dumbbellInline} Dias de treino na semana</h2>
+      <p class="sub">Os dias desmarcados são descanso: não quebram sua sequência e garantem os pontos de treino.</p>
+      ${!canEditDays ? '<p class="note" style="margin:0 0 10px;color:var(--food)">Edição bloqueada pelo seu Personal Trainer (somente visualização).</p>' : ''}
+      <div class="chips">${DAYS_SHORT.map((d, i) => `<button type="button" class="chip ${S.trainingDays.includes(i) ? 'on' : ''}" data-action="toggle-day" data-id="${i}" id="day-${i}" ${canEditDays ? '' : 'disabled'}>${d}</button>`).join('')}</div>
+    </div>`;
+  }
+
+  if (settingsTab === 'nutricao') {
+    const canEditWater = hasStudentPermission('canEditWaterGoal');
+    const canEditMeal = hasStudentPermission('canEditMealPlan');
+    const autoWater = Math.round(((Number(P().peso) || 70) * 35) / 50) * 50;
+    const customWater = Number(P().waterGoalCustom) > 0 ? Number(P().waterGoalCustom) : '';
+    const mp = P().mealPlan || {};
+
+    return `
+    ${backBar}
+    <div class="card">
+      <h2>${ICON.dropInline} Meta diária de Água</h2>
+      <p class="sub">Defina uma meta personalizada em ml ou deixe em branco para usar o cálculo automático baseado no seu peso (${fmt(autoWater)} ml/dia).</p>
+      ${!canEditWater ? '<p class="note" style="margin:0 0 10px;color:var(--food)">Edição controlada pelo seu Personal Trainer. Solicite permissão em Meus Alunos → Permissões para alterar.</p>' : ''}
+      <form class="form" data-form="settings-water-goal">
+        <div class="row-2" style="align-items:end">
+          <label class="field">
+            <span>Meta diária de Água (ml)</span>
+            <input name="water_goal_custom" type="number" min="500" max="15000" step="50" value="${esc(customWater)}" placeholder="Automático: ${fmt(autoWater)} ml" ${canEditWater ? '' : 'disabled'} />
+          </label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${canEditWater ? `<button type="submit" class="btn water small">${ICON.check}<span>Salvar meta de água</span></button>` : ''}
+            ${canEditWater && customWater ? '<button type="button" class="btn ghost small" data-action="reset-water-goal">Usar automático</button>' : ''}
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>${ICON.fireInline} Plano Alimentar & Metas Nutricionais</h2>
+      <p class="sub">Registre um plano alimentar prescrito e, se desejar, defina metas específicas de calorias e proteínas diárias.</p>
+      ${!canEditMeal ? '<p class="note" style="margin:0 0 10px;color:var(--food)">Edição controlada pelo seu Personal Trainer (somente visualização).</p>' : ''}
+      <form class="form" data-form="settings-meal-plan">
+        <div class="row-2">
+          <label class="field">
+            <span>Meta de Calorias (kcal/dia) — opcional</span>
+            <input name="kcal_meta" type="number" min="800" max="10000" step="10" value="${esc(mp.kcal_meta || '')}" placeholder="Automático: ${fmt(kcalGoal())} kcal" ${canEditMeal ? '' : 'disabled'} />
+          </label>
+          <label class="field">
+            <span>Meta de Proteína (g/dia) — opcional</span>
+            <input name="proteina_meta" type="number" min="20" max="600" step="1" value="${esc(mp.proteina_meta || '')}" placeholder="Automático: ${proteinGoal()} g" ${canEditMeal ? '' : 'disabled'} />
+          </label>
+        </div>
+        <label class="field">
+          <span>Plano Alimentar (Prescrição)</span>
+          <textarea name="prescricao" rows="6" placeholder="Ex.:\nCafé da manhã: 3 ovos + 2 fatias de pão integral + 1 fruta\nAlmoço: 150g frango + 150g arroz + salada à vontade\nLanche da tarde: Iogurte natural + aveia\nJantar: 150g carne magra + batata doce" ${canEditMeal ? '' : 'disabled'}>${esc(mp.prescricao || '')}</textarea>
+        </label>
+        ${canEditMeal ? `
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="btn food small">${ICON.check}<span>Salvar plano alimentar</span></button>
+        </div>` : ''}
+      </form>
+    </div>`;
+  }
 
   if (settingsTab === 'admin' && isRealAdmin) {
     return `
@@ -4214,7 +4451,7 @@ function renderMedidas() {
   const dob = p.nascimento || { dia: '', mes: '', ano: '' };
   const rawAlturaM = p.altura_m || (p.altura ? +(p.altura / 100).toFixed(2) : null);
   const alturaM = rawAlturaM ? Number(rawAlturaM).toFixed(2) : '';
-  const canEditMeasures = getEffectiveRole() === 'trainer' || getEffectiveRole() === 'admin';
+  const canEditMeasures = hasStudentPermission('canAddMeasures');
 
   const atividadeLabel = {
     1.2: 'Sedentário',
@@ -4788,8 +5025,15 @@ const ACTIONS = {
     render(true);
   },
   'set-settings-tab': id => {
-    settingsTab = ['lembretes', 'conta', 'admin'].includes(id) ? id : null;
+    settingsTab = ['treinos', 'nutricao', 'lembretes', 'conta', 'admin'].includes(id) ? id : null;
     render();
+  },
+  'reset-water-goal': async () => {
+    if (!hasStudentPermission('canEditWaterGoal')) {
+      return toast('Apenas seu Personal Trainer pode alterar a meta de água.');
+    }
+    S.profile.waterGoalCustom = null;
+    commit('Meta de água restaurada para o cálculo automático');
   },
   'toggle-new-student-form': () => {
     showNewStudentForm = !showNewStudentForm;
@@ -4964,9 +5208,9 @@ const ACTIONS = {
     render();
   },
   'set-student-section': id => {
-    const valid = ['dados', 'medidas', 'treinos'].includes(id) ? id : 'dados';
+    const valid = ['dados', 'medidas', 'treinos', 'permissoes'].includes(id) ? id : 'dados';
     editingStudentSection = valid;
-    const idx = ['dados', 'medidas', 'treinos'].indexOf(valid);
+    const idx = ['dados', 'medidas', 'treinos', 'permissoes'].indexOf(valid);
     if (!setSwipeGroupSmooth('student-editor', idx)) {
       render();
     }
@@ -5259,6 +5503,9 @@ const ACTIONS = {
     commit('Medida removida');
   },
   'toggle-day': id => {
+    if (!hasStudentPermission('canEditTrainingDays')) {
+      return toast('Apenas seu Personal Trainer pode alterar os dias de treino.');
+    }
     const d = +id;
     S.trainingDays = S.trainingDays.includes(d) ? S.trainingDays.filter(x => x !== d) : [...S.trainingDays, d].sort();
     commit();
@@ -6430,7 +6677,136 @@ const FORMS = {
     }
   },
 
+  'settings-water-goal': async f => {
+    if (!hasStudentPermission('canEditWaterGoal')) {
+      return toast('Apenas seu Personal Trainer pode alterar a meta de água.');
+    }
+    const raw = (f.water_goal_custom?.value || '').trim();
+    if (!raw) {
+      S.profile.waterGoalCustom = null;
+      commit('Meta de água restaurada para o cálculo automático');
+      return;
+    }
+    const ml = Math.round(Number(raw));
+    if (!Number.isFinite(ml) || ml < 500 || ml > 15000) {
+      return toast('Informe uma meta de água válida entre 500 ml e 15.000 ml.');
+    }
+    S.profile.waterGoalCustom = ml;
+    commit(`Meta diária de água atualizada para ${fmt(ml)} ml`);
+  },
+
+  'settings-meal-plan': async f => {
+    if (!hasStudentPermission('canEditMealPlan')) {
+      return toast('Apenas seu Personal Trainer pode editar o plano alimentar.');
+    }
+    const kcalRaw = (f.kcal_meta?.value || '').trim();
+    const protRaw = (f.proteina_meta?.value || '').trim();
+    const prescricao = (f.prescricao?.value || '').trim();
+    const kcal_meta = kcalRaw ? Math.round(Number(kcalRaw)) : null;
+    const proteina_meta = protRaw ? Math.round(Number(protRaw)) : null;
+    if (kcal_meta != null && (kcal_meta < 800 || kcal_meta > 10000)) {
+      return toast('Informe uma meta de calorias entre 800 e 10.000 kcal.');
+    }
+    if (proteina_meta != null && (proteina_meta < 20 || proteina_meta > 600)) {
+      return toast('Informe uma meta de proteína entre 20 g e 600 g.');
+    }
+    S.profile.mealPlan = {
+      kcal_meta,
+      proteina_meta,
+      prescricao,
+      atualizado_em: new Date().toISOString(),
+    };
+    commit('Plano alimentar e metas nutricionais salvos');
+  },
+
+  'trainer-save-student-permissions': async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode alterar permissões.');
+    const studentId = (f.student_id?.value || '').trim();
+    const st = allProfilesList.find(u => String(u.id) === String(studentId));
+    if (!st) return toast('Aluno não encontrado.');
+
+    const perms = {};
+    Object.keys(DEFAULT_STUDENT_PERMISSIONS).forEach(k => {
+      perms[k] = Boolean(f[k]?.checked);
+    });
+    st.student_permissions = perms;
+    st.studentPermissions = perms;
+    st.notifications = { ...(st.notifications || {}), studentPermissions: perms };
+
+    if (sb && studentId && String(studentId).length > 10) {
+      try {
+        const { error } = await sb.from('profiles').update({
+          student_permissions: perms,
+          notifications: st.notifications,
+        }).eq('id', studentId);
+        if (error && /column|schema cache/i.test(error.message || '')) {
+          await sb.from('profiles').update({ notifications: st.notifications }).eq('id', studentId);
+        }
+      } catch (e) { /* salva local */ }
+    }
+    if (st.email) {
+      const localSt = loadUserState(st.email);
+      localSt.profile.studentPermissions = perms;
+      localSt.notifications = { ...(localSt.notifications || {}), studentPermissions: perms };
+      localStorage.setItem(userStorageKey(st.email), JSON.stringify(localSt));
+    }
+    render();
+    toast(`Permissões de ${st.nome || 'aluno'} atualizadas`);
+  },
+
+  'trainer-save-student-nutrition': async f => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode prescrever nutrição para o aluno.');
+    const studentId = (f.student_id?.value || '').trim();
+    const st = allProfilesList.find(u => String(u.id) === String(studentId));
+    if (!st) return toast('Aluno não encontrado.');
+
+    const waterRaw = (f.water_goal_custom?.value || '').trim();
+    const kcalRaw = (f.kcal_meta?.value || '').trim();
+    const protRaw = (f.proteina_meta?.value || '').trim();
+    const prescricao = (f.prescricao?.value || '').trim();
+    const waterGoalCustom = waterRaw ? Math.round(Number(waterRaw)) : null;
+    const mealPlan = {
+      kcal_meta: kcalRaw ? Math.round(Number(kcalRaw)) : null,
+      proteina_meta: protRaw ? Math.round(Number(protRaw)) : null,
+      prescricao,
+      atualizado_em: new Date().toISOString(),
+    };
+
+    st.water_goal_custom = waterGoalCustom;
+    st.meal_plan = mealPlan;
+    st.notifications = {
+      ...(st.notifications || {}),
+      waterGoalCustom,
+      mealPlan,
+    };
+
+    if (sb && studentId && String(studentId).length > 10) {
+      try {
+        const { error } = await sb.from('profiles').update({
+          water_goal_custom: waterGoalCustom,
+          meal_plan: mealPlan,
+          notifications: st.notifications,
+        }).eq('id', studentId);
+        if (error && /column|schema cache/i.test(error.message || '')) {
+          await sb.from('profiles').update({ notifications: st.notifications }).eq('id', studentId);
+        }
+      } catch (e) { /* salva local */ }
+    }
+    if (st.email) {
+      const localSt = loadUserState(st.email);
+      localSt.profile.waterGoalCustom = waterGoalCustom;
+      localSt.profile.mealPlan = mealPlan;
+      localSt.notifications = { ...(localSt.notifications || {}), waterGoalCustom, mealPlan };
+      localStorage.setItem(userStorageKey(st.email), JSON.stringify(localSt));
+    }
+    render();
+    toast(`Meta de água e plano alimentar de ${st.nome || 'aluno'} salvos`);
+  },
+
   meal: async f => {
+    if (!hasStudentPermission('canLogMeals')) {
+      return toast('Seu Personal Trainer desativou o registro de refeições.');
+    }
     const before = score().total;
     const item = {
       id: uid(),
@@ -6463,7 +6839,7 @@ const FORMS = {
   water: f => ACTIONS['add-water'](+f.ml.value),
 
   profile: f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar seu perfil físico.');
+    if (!hasStudentPermission('canEditProfileData')) return toast('Apenas o Personal Trainer pode editar seu perfil físico.');
     const dia = +f.dia.value, mes = +f.mes.value, ano = +f.ano.value;
     const idade = calcAgeFromDOB(dia, mes, ano);
     if (idade == null) return toast('Data de nascimento inválida');
@@ -6485,7 +6861,7 @@ const FORMS = {
   },
 
   measure: async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode registrar ou editar medidas.');
+    if (!hasStudentPermission('canAddMeasures')) return toast('Apenas o Personal Trainer pode registrar ou editar medidas.');
     const m = { id: uid(), data: f.data.value };
     ['peso', 'cintura', 'quadril', 'peito', 'braco', 'coxa', 'gordura'].forEach(k => { if (f[k].value !== '') m[k] = +f[k].value; });
     if (Object.keys(m).length <= 2) return toast('Preencha pelo menos uma medida');
@@ -7037,7 +7413,7 @@ document.addEventListener('input', e => {
 // Padrão Global de Transição Suave por Arraste Horizontal (live drag + snap) para Top Tabs:
 // Suporta Nutrição, Turmas (class-tabs) e Editor do Aluno (student-editor)
 const NUTRI_TABS_ORDER = ['resumo', 'agua', 'calorias'];
-const STUDENT_SECTIONS_ORDER = ['dados', 'medidas', 'treinos'];
+const STUDENT_SECTIONS_ORDER = ['dados', 'medidas', 'treinos', 'permissoes'];
 
 function setNutriTabSmooth(tabId) {
   const validTab = NUTRI_TABS_ORDER.includes(tabId) ? tabId : 'resumo';
