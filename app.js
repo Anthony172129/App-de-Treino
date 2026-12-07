@@ -4065,13 +4065,21 @@ function renderTreinos() {
   ${classSectionCard}
   ${completedTodayCard}`;
 
+  const activeIdx = ['resumo', 'fisico', 'esportivo'].indexOf(activeTab);
+
   return `
-  <div class="top-tabs" role="tablist" aria-label="Abas de Treino">
+  <div class="top-tabs" id="my-training-top-tabs" role="tablist" aria-label="Abas de Treino">
     <button type="button" class="top-tab ${activeTab === 'resumo' ? 'active' : ''}" data-action="set-my-training-tab" data-id="resumo">Resumo Geral</button>
     <button type="button" class="top-tab ${activeTab === 'fisico' ? 'active' : ''}" data-action="set-my-training-tab" data-id="fisico">${ICON.dumbbellInline}<span>Treinos Físicos</span></button>
     <button type="button" class="top-tab ${activeTab === 'esportivo' ? 'active' : ''}" data-action="set-my-training-tab" data-id="esportivo">${ICON.trophy}<span>Treinos Esportivos</span></button>
   </div>
-  ${activeTab === 'resumo' ? resumoView : activeTab === 'fisico' ? `${physicalCard}${completedTodayCard}` : sportCard}`;
+  <div class="swipe-viewport" data-swipe-group="my-training" data-swipe-count="3" data-swipe-index="${activeIdx}">
+    <div class="swipe-track" id="my-training-swipe-track" style="width:300%;transform:translate3d(-${activeIdx * 33.333333}%,0,0)">
+      <div class="swipe-pane" style="width:33.333333%">${resumoView}</div>
+      <div class="swipe-pane" style="width:33.333333%">${physicalCard}${completedTodayCard}</div>
+      <div class="swipe-pane" style="width:33.333333%">${sportCard}</div>
+    </div>
+  </div>`;
 }
 
 /* ---------- Tela Unificada: Nutrição & Hidratação (Água + Calorias) ---------- */
@@ -5349,8 +5357,12 @@ const ACTIONS = {
     render();
   },
   'set-my-training-tab': id => {
-    myTrainingTab = ['resumo', 'fisico', 'esportivo'].includes(id) ? id : 'resumo';
-    render();
+    const valid = ['resumo', 'fisico', 'esportivo'].includes(id) ? id : 'resumo';
+    myTrainingTab = valid;
+    const idx = ['resumo', 'fisico', 'esportivo'].indexOf(valid);
+    if (!setSwipeGroupSmooth('my-training', idx)) {
+      render();
+    }
   },
   'set-medidas-tab': id => {
     const valid = ['resumo', 'perfil', 'medidas'].includes(id) ? id : 'resumo';
@@ -8012,6 +8024,7 @@ document.addEventListener('input', e => {
 // Padrão Global de Transição Suave por Arraste Horizontal (live drag + snap) para Top Tabs:
 // Suporta Nutrição, Turmas (class-tabs) e Editor do Aluno (student-editor)
 const NUTRI_TABS_ORDER = ['resumo', 'agua', 'calorias'];
+const TRAINING_TABS_ORDER = ['resumo', 'fisico', 'esportivo'];
 const MEDIDAS_TABS_ORDER = ['resumo', 'perfil', 'medidas'];
 const STUDENT_SECTIONS_ORDER = ['dados', 'medidas', 'treinos', 'permissoes'];
 
@@ -8066,6 +8079,12 @@ function setSwipeGroupSmooth(group, nextIdx) {
     const tab = MEDIDAS_TABS_ORDER[safeIdx] || 'resumo';
     medidasTab = tab;
     $$('#medidas-top-tabs .top-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.id === tab);
+    });
+  } else if (group === 'my-training') {
+    const tab = TRAINING_TABS_ORDER[safeIdx] || 'resumo';
+    myTrainingTab = tab;
+    $$('#my-training-top-tabs .top-tab').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.id === tab);
     });
   }
