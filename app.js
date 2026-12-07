@@ -285,6 +285,8 @@ let settingsTab = null;        // null (lista de opções) | 'lembretes' | 'cont
 let previousRouteBeforeSettings = 'inicio';
 let previousAdminRouteBeforeSettings = 'users';
 let nutriTab = 'resumo';       // 'resumo' | 'agua' | 'calorias'
+let medidasTab = 'resumo';     // 'resumo' | 'perfil' | 'medidas'
+const collapsedProtocols = new Set();
 let studentMeasuresMap = {};
 let activeStudentMeasuresId = null;
 let editingStudentId = null;      // aluno selecionado na visão do Personal (Meus Alunos -> Editar)
@@ -2730,10 +2732,24 @@ function renderProtocolos() {
 
   return `
   <div class="card">
+    <h2>${ICON.sparkle} Gerar Protocolo</h2>
+    <p class="sub">Defina suas diretrizes personalizadas de prescrição. Esse prompt será usado sempre que você gerar treinos (para você ou para seus alunos).</p>
+    <form class="form" data-form="trainer-save-prompt">
+      <label class="field">
+        <span>Suas instruções de prescrição</span>
+        <textarea name="trainer_ai_prompt" rows="4" placeholder="Ex.: Comece sempre com exercícios compostos multiarticulares, utilize 3 a 4 séries por exercício, priorize segurança articular e ajuste repetições conforme o objetivo do aluno...">${esc(S.profile.trainerAiPrompt || '')}</textarea>
+      </label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="submit" class="btn primary small">${ICON.check}<span>Salvar meu prompt</span></button>
+        <button type="button" class="btn body small" data-action="open-ai-workout-dialog">${ICON.sparkle}<span>Gerar Protocolo</span></button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
     <div class="card-head">
       <div>
         <h2>${ICON.dumbbellInline} Protocolos de Treino (${myProtocols.length})</h2>
-        <p class="sub">Guarde fichas de treino prontas para aplicar rapidamente aos seus alunos. Você pode editar tanto aqui quanto depois de aplicar na ficha individual do aluno.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="btn primary small" data-action="new-protocol">${ICON.plus}<span>Novo Protocolo</span></button>
@@ -2745,6 +2761,7 @@ function renderProtocolos() {
       <div style="display:grid;gap:12px;margin-top:10px">
         ${myProtocols.map(pr => {
           const treinos = normalizeProtocolTreinos(pr);
+          const isCollapsed = collapsedProtocols.has(String(pr.id));
           return `
           <div class="class-tab-box">
             <div class="class-tab-box-head">
@@ -2757,55 +2774,45 @@ function renderProtocolos() {
                 </div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;flex:none">
-                <button type="button" class="btn ghost small" data-action="edit-protocol" data-id="${esc(pr.id)}">Editar</button>
-                <button type="button" class="btn danger small" data-action="del-protocol" data-id="${esc(pr.id)}">Excluir</button>
+                <button type="button" class="btn ghost small" data-action="toggle-protocol-collapse" data-id="${esc(pr.id)}">${isCollapsed ? 'Expandir' : 'Minimizar'}</button>
+                ${!isCollapsed ? `
+                  <button type="button" class="btn ghost small" data-action="edit-protocol" data-id="${esc(pr.id)}">Editar</button>
+                  <button type="button" class="btn danger small" data-action="del-protocol" data-id="${esc(pr.id)}">Excluir</button>
+                ` : ''}
               </div>
             </div>
 
-            <div style="display:grid;gap:10px">
-              ${treinos.length ? treinos.map(tr => `
-                <div style="display:grid;gap:6px;padding:10px 12px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line)">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-                    <span class="proto-day-badge" style="min-width:auto;padding:3px 9px">${esc(tr.nome)}</span>
-                    ${tr.foco ? `<span class="m" style="color:var(--muted)">${esc(tr.foco)}</span>` : ''}
-                  </div>
-                  ${(tr.exercicios || []).map((ex, idx) => `
-                    <div class="item" style="grid-template-columns:minmax(0,1fr);background:var(--surface);padding:9px 12px">
-                      <div class="t">${idx + 1}. ${esc(ex.nome)} ${ex.grupo_muscular ? `<span class="role-chip" style="margin-left:4px">${esc(ex.grupo_muscular)}</span>` : ''} <span class="m" style="margin-left:6px">${ex.series}x ${esc(ex.reps)}</span></div>
-                      ${ex.observacoes ? `<div class="m" style="margin-top:4px;color:var(--muted)">Obs.: ${esc(ex.observacoes)}</div>` : ''}
+            ${!isCollapsed ? `
+              <div style="display:grid;gap:10px">
+                ${treinos.length ? treinos.map(tr => `
+                  <div style="display:grid;gap:6px;padding:10px 12px;border-radius:12px;background:var(--bg-2);border:1px solid var(--line)">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                      <span class="proto-day-badge" style="min-width:auto;padding:3px 9px">${esc(tr.nome)}</span>
+                      ${tr.foco ? `<span class="m" style="color:var(--muted)">${esc(tr.foco)}</span>` : ''}
                     </div>
-                  `).join('')}
-                </div>
-              `).join('') : '<p class="empty" style="padding:6px 0">Sem treinos cadastrados neste protocolo.</p>'}
-            </div>
+                    ${(tr.exercicios || []).map((ex, idx) => `
+                      <div class="item" style="grid-template-columns:minmax(0,1fr);background:var(--surface);padding:9px 12px">
+                        <div class="t">${idx + 1}. ${esc(ex.nome)} ${ex.grupo_muscular ? `<span class="role-chip" style="margin-left:4px">${esc(ex.grupo_muscular)}</span>` : ''} <span class="m" style="margin-left:6px">${ex.series}x ${esc(ex.reps)}</span></div>
+                        ${ex.observacoes ? `<div class="m" style="margin-top:4px;color:var(--muted)">Obs.: ${esc(ex.observacoes)}</div>` : ''}
+                      </div>
+                    `).join('')}
+                  </div>
+                `).join('') : '<p class="empty" style="padding:6px 0">Sem treinos cadastrados neste protocolo.</p>'}
+              </div>
 
-            <form data-form="apply-protocol-student" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:8px;box-shadow:0 -1px 0 var(--line)">
-              <input type="hidden" name="protocol_id" value="${esc(pr.id)}" />
-              <select name="student_id" required style="flex:1 1 180px;min-width:0;padding:8px 10px;font-size:.84rem">
-                <option value="">— Aplicar protocolo completo para... —</option>
-                <option value="__self__">Para mim (Meu próprio treino)</option>
-                ${myStudents.map(st => `<option value="${esc(st.id)}">${esc(st.nome || st.email)}</option>`).join('')}
-              </select>
-              <button type="submit" class="btn primary small">${ICON.check}<span>Aplicar protocolo</span></button>
-            </form>
+              <form data-form="apply-protocol-student" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:8px;box-shadow:0 -1px 0 var(--line)">
+                <input type="hidden" name="protocol_id" value="${esc(pr.id)}" />
+                <select name="student_id" required style="flex:1 1 180px;min-width:0;padding:8px 10px;font-size:.84rem">
+                  <option value="">— Aplicar protocolo completo para... —</option>
+                  <option value="__self__">Para mim (Meu próprio treino)</option>
+                  ${myStudents.map(st => `<option value="${esc(st.id)}">${esc(st.nome || st.email)}</option>`).join('')}
+                </select>
+                <button type="submit" class="btn primary small">${ICON.check}<span>Aplicar protocolo</span></button>
+              </form>
+            ` : ''}
           </div>`;
         }).join('')}
       </div>` : '<p class="empty">Nenhum protocolo salvo ainda. Clique em "Novo Protocolo" para montar seu primeiro modelo pronto.</p>'}
-  </div>
-
-  <div class="card">
-    <h2>${ICON.sparkle} Canal de Prompt para Geração de Treinos</h2>
-    <p class="sub">Defina suas diretrizes personalizadas de prescrição. Esse prompt será usado sempre que você gerar treinos com IA (para você ou para seus alunos).</p>
-    <form class="form" data-form="trainer-save-prompt">
-      <label class="field">
-        <span>Suas instruções de prescrição</span>
-        <textarea name="trainer_ai_prompt" rows="4" placeholder="Ex.: Comece sempre com exercícios compostos multiarticulares, utilize 3 a 4 séries por exercício, priorize segurança articular e ajuste repetições conforme o objetivo do aluno...">${esc(S.profile.trainerAiPrompt || '')}</textarea>
-      </label>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="submit" class="btn primary small">${ICON.check}<span>Salvar meu prompt</span></button>
-        <button type="button" class="btn body small" data-action="open-ai-workout-dialog">${ICON.sparkle}<span>Gerar Treino IA</span></button>
-      </div>
-    </form>
   </div>`;
 }
 
@@ -3846,9 +3853,13 @@ function renderTreinos() {
   const sportEnabled = Boolean(S.profile.sportPlanEnabled);
   const mySport = S.profile.esporte || '';
   const allMySportW = Array.isArray(S.sportWorkouts) ? S.sportWorkouts : [];
-  const mySportWorkouts = mySport
+  const mySportWorkouts = (!canManageWorkouts && mySport)
     ? allMySportW.filter(sw => !sw.esporte || sw.esporte.toLowerCase() === mySport.toLowerCase())
     : allMySportW;
+  const mySportProtocols = canManageWorkouts
+    ? workoutProtocols.filter(p => p.tipo === 'esportivo' && (S.profile.role === 'admin' || !p.trainer_id || String(p.trainer_id) === String(currentUserId)))
+    : [];
+  const showSportTabs = sportEnabled || canManageWorkouts || allMySportW.length > 0;
 
   // Turmas das quais o usuário participa (ou todas do Personal)
   const myClassesList = (S.myClasses && S.myClasses.length)
@@ -3919,7 +3930,7 @@ function renderTreinos() {
   <div class="card">
     <div class="card-head">
       <div>
-        <h2>${ICON.dumbbellInline} ${sportEnabled ? 'Treinos Físicos' : 'Meus treinos'}</h2>
+        <h2>${ICON.dumbbellInline} ${showSportTabs ? 'Treinos Físicos' : 'Meus treinos'}</h2>
         <p class="sub">${canManageWorkouts
           ? 'Toque em um treino para começar o cronômetro e registrar suas séries.'
           : 'Planos prescritos pelo seu Personal Trainer. Toque em um treino para começar.'}</p>
@@ -3934,7 +3945,7 @@ function renderTreinos() {
     <form data-form="apply-protocol-student" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;padding:10px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line)">
       <input type="hidden" name="student_id" value="__self__" />
       <select name="protocol_id" required style="flex:1 1 200px;min-width:0;padding:8px 10px;font-size:.84rem">
-        <option value="">— Aplicar Protocolo pronto para mim —</option>
+        <option value="">— Aplicar Protocolo Físico pronto para mim —</option>
         ${myPhysicalProtocols.map(pr => `<option value="${esc(pr.id)}">${esc(pr.nome)}${pr.foco ? ` (${esc(pr.foco)})` : ''}</option>`).join('')}
       </select>
       <button type="submit" class="btn ghost small">${ICON.check}<span>Aplicar protocolo</span></button>
@@ -3972,22 +3983,34 @@ function renderTreinos() {
       </li>`).join('')}</ul>` : '<p class="empty">Toque em "Começar" em um dos seus treinos para iniciar o cronômetro.</p>'}
   </div>`;
 
-  // Se o Personal NÃO habilitou Treinos Esportivos, exibe Treinos Físicos + Turma (se houver) + Concluídos hoje
-  if (!sportEnabled) {
+  // Para aluno sem Treinos Esportivos habilitados, exibe apenas Físicos + Turma + Concluídos hoje
+  if (!showSportTabs) {
     return `${physicalCard}${classSectionCard}${completedTodayCard}`;
   }
 
-  // Quando habilitado pelo Personal: exibe Top Tabs (Resumo Geral | Treinos Físicos | Treinos Esportivos)
   const activeTab = ['resumo', 'fisico', 'esportivo'].includes(myTrainingTab) ? myTrainingTab : 'resumo';
 
   const sportCard = `
   <div class="card">
     <div class="card-head">
       <div>
-        <h2>${ICON.trophy} Treinos Esportivos${mySport ? ` · ${esc(mySport)}` : ''}</h2>
-        <p class="sub">Planilha esportiva prescrita pelo seu Personal Trainer.</p>
+        <h2>${ICON.trophy} Treinos Esportivos${(!canManageWorkouts && mySport) ? ` · ${esc(mySport)}` : ''}</h2>
+        <p class="sub">${canManageWorkouts ? 'Aplique um protocolo esportivo pronto ou crie treinos esportivos para você.' : 'Planilha esportiva prescrita pelo seu Personal Trainer.'}</p>
       </div>
+      ${canManageWorkouts ? `
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn primary small" data-action="new-my-sport-workout">${ICON.plus}<span>Criar treino esportivo</span></button>
+      </div>` : ''}
     </div>
+    ${canManageWorkouts && mySportProtocols.length ? `
+    <form data-form="apply-protocol-student" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px;padding:10px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line)">
+      <input type="hidden" name="student_id" value="__self__" />
+      <select name="protocol_id" required style="flex:1 1 200px;min-width:0;padding:8px 10px;font-size:.84rem">
+        <option value="">— Aplicar Protocolo Esportivo pronto para mim —</option>
+        ${mySportProtocols.map(pr => `<option value="${esc(pr.id)}">${esc(pr.nome)}${pr.esporte ? ` · ${esc(pr.esporte)}` : ''}</option>`).join('')}
+      </select>
+      <button type="submit" class="btn ghost small">${ICON.check}<span>Aplicar protocolo</span></button>
+    </form>` : ''}
     ${mySportWorkouts.length ? `
       <div style="display:grid;gap:12px;margin-top:6px">
         ${mySportWorkouts.map(sw => `
@@ -4010,8 +4033,12 @@ function renderTreinos() {
                     </div>
                   </li>`).join('')}
               </ul>` : ''}
+            ${canManageWorkouts ? `
+            <div class="plan-actions">
+              <button type="button" class="btn danger small" data-action="del-my-sport-workout" data-id="${esc(sw.id)}">Excluir</button>
+            </div>` : ''}
           </div>`).join('')}
-      </div>` : `<p class="empty">Nenhum treino esportivo${mySport ? ` de ${esc(mySport)}` : ''} cadastrado pelo seu Personal Trainer ainda.</p>`}
+      </div>` : `<p class="empty">${canManageWorkouts ? 'Nenhum treino esportivo aplicado ainda. Selecione um protocolo esportivo acima ou clique em "Criar treino esportivo".' : `Nenhum treino esportivo${mySport ? ` de ${esc(mySport)}` : ''} cadastrado pelo seu Personal Trainer ainda.`}</p>`}
   </div>
   ${classSectionCard}`;
 
@@ -4019,20 +4046,20 @@ function renderTreinos() {
   <div class="nutri-summary-grid">
     <div class="card nutri-summary-card">
       <div class="card-head">
-        <div style="display:flex;align-items:center;gap:8px">${ICON.dumbbellInline}<h2 style="margin:0">Treinos Físicos</h2></div>
-        <b class="c-lime">${S.workouts.length}</b>
+        <div class="nutri-summary-title">${ICON.dumbbellInline}<h2>Treinos Físicos</h2></div>
+        <b class="c-lime nutri-summary-pct">${S.workouts.length}</b>
       </div>
       <p class="note" style="margin:0">${S.workouts.length ? `${S.workouts.length} ${S.workouts.length === 1 ? 'ficha física disponível' : 'fichas físicas disponíveis'}.` : 'Nenhuma ficha física ainda.'}</p>
-      <div style="margin-top:4px"><button type="button" class="btn primary small" data-action="set-my-training-tab" data-id="fisico">Abrir Físicos →</button></div>
+      <div class="nutri-summary-actions"><button type="button" class="btn primary small" data-action="set-my-training-tab" data-id="fisico">Abrir Físicos →</button></div>
     </div>
 
     <div class="card nutri-summary-card">
       <div class="card-head">
-        <div style="display:flex;align-items:center;gap:8px">${ICON.trophy}<h2 style="margin:0">Treinos Esportivos</h2></div>
-        <b class="c-water">${mySportWorkouts.length}</b>
+        <div class="nutri-summary-title">${ICON.trophy}<h2>Esportivos</h2></div>
+        <b class="c-water nutri-summary-pct">${mySportWorkouts.length}</b>
       </div>
       <p class="note" style="margin:0">${mySport ? `Esporte: <b style="color:var(--text)">${esc(mySport)}</b> · ` : ''}${mySportWorkouts.length} ${mySportWorkouts.length === 1 ? 'treino disponível' : 'treinos disponíveis'}.</p>
-      <div style="margin-top:4px"><button type="button" class="btn water small" data-action="set-my-training-tab" data-id="esportivo">Abrir Esportivos →</button></div>
+      <div class="nutri-summary-actions"><button type="button" class="btn water small" data-action="set-my-training-tab" data-id="esportivo">Abrir Esportivos →</button></div>
     </div>
   </div>
   ${classSectionCard}
@@ -4184,17 +4211,20 @@ function renderNutricao() {
   </div>`;
 
   const foodSection = `
-  <div class="grid-2">
-    <div class="card hero" style="grid-template-columns:auto minmax(0,1fr)">
-      <div class="ring-wrap">${ring(eaten / cGoal, 165, 14, eaten > cGoal * 1.1 ? 'var(--danger)' : 'var(--food)')}
-        <div class="ring-center"><div class="big" style="font-size:1.9rem">${fmt(Math.abs(left))}</div><div class="lbl">${left >= 0 ? 'kcal restantes' : 'kcal acima'}</div></div>
-      </div>
-      <div class="goals" style="display:grid;gap:10px">
-        ${stat('Consumido', fmt(eaten), 'kcal')}
-        ${stat('Meta diária', fmt(cGoal), 'kcal')}
-        <div class="stat"><div class="k">Proteína</div><div class="v">${fmt(prot)}<small>/ ${pg} g</small></div>${bar(prot / pg, 'var(--food)')}</div>
-      </div>
+  <div class="card hero" style="grid-template-columns:auto minmax(0,1fr)">
+    <div class="ring-wrap">${ring(eaten / cGoal, 165, 14, eaten > cGoal * 1.1 ? 'var(--danger)' : 'var(--food)')}
+      <div class="ring-center"><div class="big" style="font-size:1.9rem">${fmt(Math.abs(left))}</div><div class="lbl">${left >= 0 ? 'kcal restantes' : 'kcal acima'}</div></div>
     </div>
+    <div class="goals" style="display:grid;gap:10px">
+      ${stat('Consumido', fmt(eaten), 'kcal')}
+      ${stat('Meta diária', fmt(cGoal), 'kcal')}
+      <div class="stat"><div class="k">Proteína</div><div class="v">${fmt(prot)}<small>/ ${pg} g</small></div>${bar(prot / pg, 'var(--food)')}</div>
+    </div>
+  </div>
+
+  ${renderPlannedMealsCard({ allowEdit: hasStudentPermission('canEditMealPlan'), allowLogToday: hasStudentPermission('canLogMeals') })}
+
+  <div class="grid-2">
     <div class="card">
       <h2>${ICON.fireInline} Adicionar alimento</h2><p class="sub">Registre suas refeições e acompanhe calorias e proteína.</p>
       <form class="form" data-form="meal" id="meal-form">
@@ -4208,25 +4238,22 @@ function renderNutricao() {
         <button class="btn food" id="meal-save">Adicionar</button>
       </form>
     </div>
-  </div>
-
-  <div class="grid-2">
     <div class="card">
       <h2>Refeições de hoje</h2>
       ${groupedMeals || '<p class="empty">Nenhuma refeição registrada hoje.</p>'}
     </div>
-    <div class="card">
-      <h2>Como sua meta calórica é calculada</h2><p class="sub">Fórmula Mifflin-St Jeor com base nas suas medidas.</p>
-      <div class="grid-3" style="grid-template-columns:1fr 1fr">
-        ${stat('Metabolismo basal', fmt(bmr()), 'kcal')}
-        ${stat('Gasto diário', fmt(tdee()), 'kcal')}
-        ${stat('Gasto em treinos hoje', fmt(kcalOut(k)), 'kcal')}
-        ${stat('Saldo do dia', (eaten - tdee() - kcalOut(k) > 0 ? '+' : '') + fmt(eaten - tdee() - kcalOut(k)), 'kcal')}
-      </div>
-      <p class="note">Objetivo atual: ${objetivo}. Para ganhar os 30 pontos de alimentação, fique entre 90% e 110% da meta.</p>
-    </div>
   </div>
-  ${renderPlannedMealsCard({ allowEdit: hasStudentPermission('canEditMealPlan'), allowLogToday: hasStudentPermission('canLogMeals') })}`;
+
+  <div class="card">
+    <h2>Como sua meta calórica é calculada</h2><p class="sub">Fórmula Mifflin-St Jeor com base nas suas medidas.</p>
+    <div class="grid-3" style="grid-template-columns:1fr 1fr">
+      ${stat('Metabolismo basal', fmt(bmr()), 'kcal')}
+      ${stat('Gasto diário', fmt(tdee()), 'kcal')}
+      ${stat('Gasto em treinos hoje', fmt(kcalOut(k)), 'kcal')}
+      ${stat('Saldo do dia', (eaten - tdee() - kcalOut(k) > 0 ? '+' : '') + fmt(eaten - tdee() - kcalOut(k)), 'kcal')}
+    </div>
+    <p class="note">Objetivo atual: ${objetivo}. Para ganhar os 30 pontos de alimentação, fique entre 90% e 110% da meta.</p>
+  </div>`;
 
   const activeTab = ['resumo', 'agua', 'calorias'].includes(nutriTab) ? nutriTab : 'resumo';
   const activeIdx = ['resumo', 'agua', 'calorias'].indexOf(activeTab);
@@ -4690,12 +4717,11 @@ function renderMedidas() {
 
   const profileCard = canEditMeasures ? `
     <div class="card">
-      <h2>Meu perfil (${esc(p.nome || currentUserEmail)}) <span class="role-chip ${esc(getEffectiveRole())}">${esc(getEffectiveRole())}</span></h2>
-      <p class="sub">${p.idade ? `Idade calculada automaticamente: <b>${p.idade} anos</b> · ` : ''}Para editar dados e medidas de um aluno, abra <b>Meus Alunos → Editar</b>.</p>
+      <h2>Meu perfil</h2>
       <form class="form" data-form="profile" id="profile-form">
         <label class="field"><span>Nome completo</span><input name="nome" id="pf-nome" type="text" value="${esc(p.nome || '')}" placeholder="Nome completo" required /></label>
         <div class="field">
-          <span>Data de nascimento (Dia / Mês / Ano)${p.idade ? ` — ${p.idade} anos` : ''}</span>
+          <span>Data de nascimento (Dia / Mês / Ano)</span>
           <div class="dob-row">
             <input name="dia" id="pf-dia" type="number" min="1" max="31" value="${dob.dia || ''}" placeholder="Dia" required aria-label="Dia" />
             <select name="mes" id="pf-mes" required aria-label="Mês">
@@ -4726,8 +4752,7 @@ function renderMedidas() {
       </form>
     </div>` : `
     <div class="card">
-      <h2>Avaliação Física (${esc(p.nome || currentUserEmail)})</h2>
-      <p class="sub">Visualização somente leitura. Suas medidas corporais, esporte e dados físicos são registrados e atualizados pelo seu Personal Trainer.</p>
+      <h2>Meu perfil</h2>
       <div class="grid-3" style="grid-template-columns:1fr 1fr">
         ${stat('Peso atual', p.peso ? String(p.peso).replace('.', ',') : '—', p.peso ? 'kg' : '')}
         ${stat('Altura', alturaM ? alturaM.replace('.', ',') : '—', alturaM ? 'm' : '')}
@@ -4739,46 +4764,42 @@ function renderMedidas() {
       </div>
     </div>`;
 
-  return `
-  <div class="grid-2">
-    ${profileCard}
-    <div style="display:grid;gap:20px;align-content:start">
-      <div class="card">
-        <h2>IMC</h2>
-        <div class="card-head" style="align-items:baseline;margin-top:6px"><div class="water-num" style="font-size:2.4rem">${v ? v.toFixed(1).replace('.', ',') : '—'}</div><b class="${color}">${cls}</b></div>
-        <div class="bmi-scale">
-          <span style="flex:3.5;background:var(--water)"></span><span style="flex:6.5;background:var(--lime)"></span><span style="flex:5;background:var(--body)"></span><span style="flex:10;background:var(--food)"></span>
-          ${v ? `<i class="bmi-pin" style="left:${pinPos}%"></i>` : ''}
-        </div>
-        <div class="bmi-legend"><span>15</span><span>18,5</span><span>25</span><span>30</span><span>40</span></div>
+  // --- Tab 1: RESUMO (Resumo filtrado + Evolução do peso + Histórico de medidas) ---
+  const resumoPane = `
+  <div class="nutri-summary-grid">
+    <div class="card nutri-summary-card">
+      <div class="card-head">
+        <div class="nutri-summary-title">${ICON.user}<h2>Meu Perfil</h2></div>
+        <b class="c-body nutri-summary-pct">${p.peso ? `${String(p.peso).replace('.', ',')} kg` : '—'}</b>
       </div>
-      <div class="card">
-        <h2>Suas metas</h2><p class="sub">${alturaM && p.peso && p.idade ? `Calculadas automaticamente (${alturaM.replace('.', ',')} m · ${p.peso} kg · ${p.idade} anos)` : 'Preencha peso, altura e nascimento para calcular automaticamente.'}</p>
-        <div class="grid-3" style="grid-template-columns:1fr 1fr">
-          ${stat('Calorias/dia', kcalGoal() ? fmt(kcalGoal()) : '—', kcalGoal() ? 'kcal' : '')}${stat('Água/dia', waterGoal() ? (waterGoal() / 1000).toFixed(2).replace('.', ',') : '—', waterGoal() ? 'L' : '')}
-          ${stat('Proteína/dia', proteinGoal() || '—', proteinGoal() ? 'g' : '')}${stat('Cintura/quadril', rcq)}
-        </div>
+      <div class="nutri-summary-meta">
+        <div class="m">Altura: <b>${alturaM ? `${alturaM.replace('.', ',')} m` : '—'}</b></div>
+        <div class="m">Objetivo: <b>${esc(objetivoLabel)}</b></div>
+      </div>
+      <div class="nutri-summary-actions">
+        <button type="button" class="btn ghost small" data-action="set-medidas-tab" data-id="perfil">Abrir Meu Perfil →</button>
+      </div>
+    </div>
+
+    <div class="card nutri-summary-card">
+      <div class="card-head">
+        <div class="nutri-summary-title">${ICON.rulerInline}<h2>IMC & Metas</h2></div>
+        <b class="${color || 'c-lime'} nutri-summary-pct">${v ? v.toFixed(1).replace('.', ',') : '—'}</b>
+      </div>
+      <div class="nutri-summary-meta">
+        <div class="m">Calorias: <b>${kcalGoal() ? `${fmt(kcalGoal())} kcal` : '—'}</b></div>
+        <div class="m">Água: <b class="c-water">${waterGoal() ? `${(waterGoal() / 1000).toFixed(2).replace('.', ',')} L` : '—'}</b></div>
+      </div>
+      <div class="nutri-summary-actions">
+        <button type="button" class="btn ghost small" data-action="set-medidas-tab" data-id="medidas">Ver Medidas e Metas →</button>
       </div>
     </div>
   </div>
 
-  ${canEditMeasures ? `
-  <div class="grid-2">
-    <div class="card">
-      <h2>Registrar medidas</h2><p class="sub">Meça sempre no mesmo horário, de preferência em jejum.</p>
-      <form class="form" data-form="measure" id="measure-form">
-        <label class="field"><span>Data</span><input name="data" id="ms-data" type="date" value="${dkey()}" max="${dkey()}" required /></label>
-        <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" id="ms-${f}" type="number" step="0.1" min="0" max="400" placeholder="—" /></label>`).join('')}</div>
-        <button class="btn body" id="measure-save">Salvar medidas</button>
-      </form>
-    </div>
-    <div class="card">
-      <h2>Evolução do peso</h2>${spark}
-    </div>
-  </div>` : `
   <div class="card">
-    <h2>Evolução do peso</h2>${spark}
-  </div>`}
+    <h2>Evolução do peso</h2>
+    ${spark}
+  </div>
 
   <div class="card">
     <h2>Histórico de medidas</h2><p class="sub">Diferenças em relação à medição anterior.${canEditMeasures ? '' : ' Atualizado pelo seu Personal Trainer.'}</p>
@@ -4786,6 +4807,57 @@ function renderMedidas() {
       <thead><tr><th>Data</th>${fields.map(f => `<th>${f[1]}</th>`).join('')}${canEditMeasures ? '<th></th>' : ''}</tr></thead>
       <tbody>${ms.map((m, i) => `<tr><td>${parseKey(m.data).toLocaleDateString('pt-BR')}</td>${fields.map(f => cell(m, i, f[0])).join('')}${canEditMeasures ? `<td>${del('del-measure', m.id)}</td>` : ''}</tr>`).join('')}</tbody>
     </table></div>` : '<p class="empty">Nenhuma medida registrada ainda.</p>'}
+  </div>`;
+
+  // --- Tab 2: MEU PERFIL ---
+  const perfilPane = `${profileCard}`;
+
+  // --- Tab 3: MEDIDAS E METAS (IMC + Metas + Registrar novas medidas) ---
+  const medidasMetasPane = `
+  <div class="grid-2">
+    <div class="card">
+      <h2>IMC</h2>
+      <div class="card-head" style="align-items:baseline;margin-top:6px"><div class="water-num" style="font-size:2.4rem">${v ? v.toFixed(1).replace('.', ',') : '—'}</div><b class="${color}">${cls}</b></div>
+      <div class="bmi-scale">
+        <span style="flex:3.5;background:var(--water)"></span><span style="flex:6.5;background:var(--lime)"></span><span style="flex:5;background:var(--body)"></span><span style="flex:10;background:var(--food)"></span>
+        ${v ? `<i class="bmi-pin" style="left:${pinPos}%"></i>` : ''}
+      </div>
+      <div class="bmi-legend"><span>15</span><span>18,5</span><span>25</span><span>30</span><span>40</span></div>
+    </div>
+    <div class="card">
+      <h2>Suas metas</h2><p class="sub">${alturaM && p.peso && p.idade ? `Calculadas automaticamente (${alturaM.replace('.', ',')} m · ${p.peso} kg · ${p.idade} anos)` : 'Preencha peso, altura e nascimento para calcular automaticamente.'}</p>
+      <div class="grid-3" style="grid-template-columns:1fr 1fr">
+        ${stat('Calorias/dia', kcalGoal() ? fmt(kcalGoal()) : '—', kcalGoal() ? 'kcal' : '')}${stat('Água/dia', waterGoal() ? (waterGoal() / 1000).toFixed(2).replace('.', ',') : '—', waterGoal() ? 'L' : '')}
+        ${stat('Proteína/dia', proteinGoal() || '—', proteinGoal() ? 'g' : '')}${stat('Cintura/quadril', rcq)}
+      </div>
+    </div>
+  </div>
+
+  ${canEditMeasures ? `
+  <div class="card">
+    <h2>Registrar medidas</h2><p class="sub">Meça sempre no mesmo horário, de preferência em jejum.</p>
+    <form class="form" data-form="measure" id="measure-form">
+      <label class="field"><span>Data</span><input name="data" id="ms-data" type="date" value="${dkey()}" max="${dkey()}" required /></label>
+      <div class="row">${fields.map(([f, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${f}" id="ms-${f}" type="number" step="0.1" min="0" max="400" placeholder="—" /></label>`).join('')}</div>
+      <button class="btn body" id="measure-save">Salvar medidas</button>
+    </form>
+  </div>` : ''}`;
+
+  const activeMTab = ['resumo', 'perfil', 'medidas'].includes(medidasTab) ? medidasTab : 'resumo';
+  const activeMIdx = ['resumo', 'perfil', 'medidas'].indexOf(activeMTab);
+
+  return `
+  <div class="top-tabs" id="medidas-top-tabs" role="tablist" aria-label="Abas de Medidas">
+    <button type="button" class="top-tab ${activeMTab === 'resumo' ? 'active' : ''}" data-action="set-medidas-tab" data-id="resumo">Resumo</button>
+    <button type="button" class="top-tab ${activeMTab === 'perfil' ? 'active' : ''}" data-action="set-medidas-tab" data-id="perfil">${ICON.user}<span>Meu Perfil</span></button>
+    <button type="button" class="top-tab ${activeMTab === 'medidas' ? 'active' : ''}" data-action="set-medidas-tab" data-id="medidas">${ICON.rulerInline}<span>Medidas e Metas</span></button>
+  </div>
+  <div class="swipe-viewport" data-swipe-group="medidas" data-swipe-count="3" data-swipe-index="${activeMIdx}">
+    <div class="swipe-track" id="medidas-swipe-track" style="width:300%;transform:translate3d(-${activeMIdx * 33.333333}%,0,0)">
+      <div class="swipe-pane" style="width:33.333333%">${resumoPane}</div>
+      <div class="swipe-pane" style="width:33.333333%">${perfilPane}</div>
+      <div class="swipe-pane" style="width:33.333333%">${medidasMetasPane}</div>
+    </div>
   </div>`;
 }
 
@@ -5279,6 +5351,36 @@ const ACTIONS = {
   'set-my-training-tab': id => {
     myTrainingTab = ['resumo', 'fisico', 'esportivo'].includes(id) ? id : 'resumo';
     render();
+  },
+  'set-medidas-tab': id => {
+    const valid = ['resumo', 'perfil', 'medidas'].includes(id) ? id : 'resumo';
+    medidasTab = valid;
+    const idx = ['resumo', 'perfil', 'medidas'].indexOf(valid);
+    if (!setSwipeGroupSmooth('medidas', idx)) {
+      render();
+    }
+  },
+  'toggle-protocol-collapse': id => {
+    const key = String(id || '');
+    if (!key) return;
+    if (collapsedProtocols.has(key)) collapsedProtocols.delete(key);
+    else collapsedProtocols.add(key);
+    render();
+  },
+  'new-my-sport-workout': () => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar treinos esportivos.');
+    openSportWorkoutDialog(null, currentUserId || '__self__', '', S.profile.esporte || '');
+  },
+  'del-my-sport-workout': async id => {
+    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode excluir treinos esportivos.');
+    const list = Array.isArray(S.sportWorkouts) ? S.sportWorkouts : [];
+    const sw = list.find(x => String(x.id) === String(id));
+    if (!sw || !confirm(`Excluir o treino esportivo "${sw.nome}"?`)) return;
+    S.sportWorkouts = list.filter(x => String(x.id) !== String(id));
+    if (sb && String(id).length > 10) {
+      try { await sb.from('sport_workouts').delete().eq('id', id); } catch (e) { /* ignora */ }
+    }
+    commit('Treino esportivo excluído');
   },
   'new-sport-workout-template': () => {
     if (S.profile.role !== 'admin' && getEffectiveRole() !== 'trainer') return toast('Permissão negada.');
@@ -6666,8 +6768,12 @@ const FORMS = {
       observacoes: (r.querySelector('[name="sw-obs"]')?.value || '').trim(),
     })).filter(it => it.nome);
 
-    const isForStudent = Boolean(targetUserId);
-    const targetList = isForStudent ? (studentSportWorkoutsMap[String(targetUserId)] ||= []) : sportWorkoutsCatalog;
+    const isForSelf = targetUserId === '__self__' || (targetUserId && currentUserId && String(targetUserId) === String(currentUserId));
+    const isForStudent = Boolean(targetUserId && !isForSelf);
+    const resolvedUserId = isForSelf ? (currentUserId || null) : (isForStudent ? targetUserId : null);
+    const targetList = isForSelf
+      ? (S.sportWorkouts ||= [])
+      : (isForStudent ? (studentSportWorkoutsMap[String(targetUserId)] ||= []) : sportWorkoutsCatalog);
     const existing = swid ? targetList.find(x => String(x.id) === String(swid)) : null;
     let savedId = existing?.id || uid();
 
@@ -6678,8 +6784,8 @@ const FORMS = {
         } else {
           const { data: row } = await sb.from('sport_workouts').insert({
             esporte,
-            user_id: isForStudent ? targetUserId : null,
-            trainer_id: currentUserId || null,
+            user_id: resolvedUserId,
+            trainer_id: isForSelf ? null : (currentUserId || null),
             nome,
             foco,
             descricao,
@@ -6694,13 +6800,21 @@ const FORMS = {
     const itemObj = {
       id: savedId,
       esporte,
-      user_id: isForStudent ? targetUserId : null,
-      trainer_id: currentUserId || null,
+      user_id: resolvedUserId,
+      trainer_id: isForSelf ? null : (currentUserId || null),
       nome,
       foco,
       descricao,
       itens,
     };
+
+    if (isForSelf) {
+      if (existing) Object.assign(existing, itemObj);
+      else targetList.push(itemObj);
+      $('#sport-workout-dialog')?.close();
+      commit(existing ? 'Treino esportivo atualizado' : 'Treino esportivo adicionado aos seus treinos');
+      return;
+    }
 
     if (isForStudent) {
       if (existing) Object.assign(existing, itemObj);
@@ -7898,6 +8012,7 @@ document.addEventListener('input', e => {
 // Padrão Global de Transição Suave por Arraste Horizontal (live drag + snap) para Top Tabs:
 // Suporta Nutrição, Turmas (class-tabs) e Editor do Aluno (student-editor)
 const NUTRI_TABS_ORDER = ['resumo', 'agua', 'calorias'];
+const MEDIDAS_TABS_ORDER = ['resumo', 'perfil', 'medidas'];
 const STUDENT_SECTIONS_ORDER = ['dados', 'medidas', 'treinos', 'permissoes'];
 
 function setNutriTabSmooth(tabId) {
@@ -7946,6 +8061,12 @@ function setSwipeGroupSmooth(group, nextIdx) {
     editingStudentSection = sec;
     $$('#student-editor-top-tabs .top-tab').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.id === sec);
+    });
+  } else if (group === 'medidas') {
+    const tab = MEDIDAS_TABS_ORDER[safeIdx] || 'resumo';
+    medidasTab = tab;
+    $$('#medidas-top-tabs .top-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.id === tab);
     });
   }
   return true;
