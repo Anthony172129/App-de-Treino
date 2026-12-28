@@ -62,10 +62,13 @@ svg { display: block; }
   padding: 0 12px 24px;
 }
 .brand-mark {
-  width: 22px; height: 22px; border-radius: 7px; flex: none;
-  background: conic-gradient(from 200deg, var(--lime), var(--water), var(--food), var(--lime));
-  box-shadow: 0 0 0 4px hsl(78 82% 58% / .12);
+  width: 26px; height: 26px; border-radius: 8px; flex: none;
+  display: grid; place-items: center;
+  background: color-mix(in oklab, var(--lime) 14%, var(--surface));
+  color: var(--lime);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--lime) 30%, transparent);
 }
+.brand-mark svg { width: 17px; height: 17px; fill: currentColor; }
 .nav-link {
   position: relative;
   display: flex; align-items: center; gap: 12px;
@@ -140,6 +143,7 @@ svg { display: block; }
 }
 .topbar-score b { color: var(--text); font-family: var(--font-display); font-size: .95rem; }
 
+.settings-menu-wrap { position: relative; flex: none; }
 .settings-btn {
   width: 42px; height: 42px; border-radius: 999px; border: 0; cursor: pointer;
   background: var(--surface); color: var(--text);
@@ -150,6 +154,41 @@ svg { display: block; }
 .settings-btn svg { width: 20px; height: 20px; fill: currentColor; }
 .settings-btn:hover { background: var(--surface-2); transform: rotate(25deg); }
 .settings-btn.active { background: var(--lime); color: var(--lime-ink); box-shadow: none; }
+
+.settings-dropdown {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(280px, calc(100vw - 24px));
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line), 0 24px 48px -14px hsl(222 40% 2% / .92);
+  display: grid;
+  gap: 4px;
+  z-index: 60;
+  animation: screenIn .18s ease-out;
+}
+.settings-dropdown-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 10px 12px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  font-size: .88rem;
+  font-weight: 500;
+  transition: background .15s, color .15s;
+}
+.settings-dropdown-item:hover { background: var(--surface-2); }
+.settings-dropdown-item.active { background: color-mix(in oklab, var(--lime) 16%, transparent); color: var(--lime); }
+.settings-dropdown-item .ic-mono { width: 17px; height: 17px; opacity: .9; }
+.settings-dropdown-sep { height: 1px; background: var(--line); margin: 3px 6px; }
 
 /* ---------- Sub-abas (Configurações e Nutrição) ---------- */
 .sub-tabs {

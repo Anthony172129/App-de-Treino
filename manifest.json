@@ -1,7 +1,7 @@
 {
-  "name": "Pulso · Treino, Calorias, Água e Medidas",
+  "name": "Pulso",
   "short_name": "Pulso",
-  "description": "Aplicativo de treino com metas diárias, sequência, controle de calorias, água e medidas corporais.",
+  "description": "Pulso — treino, nutrição, hidratação e medidas.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
@@ -10,9 +10,9 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "https://cdn-icons-png.flaticon.com/512/2964/2964514.png",
-      "sizes": "512x512",
-      "type": "image/png",
+      "src": "./public/icon-halter.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
       "purpose": "any maskable"
     }
   ]

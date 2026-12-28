@@ -1019,6 +1019,29 @@ select * from (values
 ) as seed(nome, categoria, kcal_100g, proteina_100g, carbo_100g, gordura_100g)
 where not exists (select 1 from public.foods_catalog limit 1);
 
+-- =========================================================================
+-- ATUALIZAÇÃO: Novos Cargos ('particular' e 'nutritionist')
+-- =========================================================================
+alter table public.profiles
+  drop constraint if exists profiles_role_check;
+
+alter table public.profiles
+  add constraint profiles_role_check
+  check (role in ('admin', 'trainer', 'nutritionist', 'particular', 'user'));
+
+drop policy if exists "foods_catalog_manage_staff" on public.foods_catalog;
+create policy "foods_catalog_manage_staff" on public.foods_catalog
+for all to authenticated
+using (
+  public.is_admin()
+  or exists (select 1 from public.profiles p where p.id = auth.uid() and p.role in ('trainer', 'nutritionist'))
+)
+with check (
+  public.is_admin()
+  or exists (select 1 from public.profiles p where p.id = auth.uid() and p.role in ('trainer', 'nutritionist'))
+);
+
+
 
 
 

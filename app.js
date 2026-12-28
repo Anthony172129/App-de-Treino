@@ -241,6 +241,7 @@ const ICON = {
   logout: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/></svg>',
   moreVert: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>',
   edit: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/></svg>',
+  shield: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></svg>',
 };
 
 /* ---------- Cálculo de Idade por Dia, Mês e Ano ---------- */
@@ -772,13 +773,30 @@ async function persistClassWorkoutTab(classId, tabObj) {
   return savedObj;
 }
 
-// Retorna o papel efetivo no /app (permite ao Admin simular visão de Aluno ou de Personal Trainer)
+let settingsDropdownOpen = false;
+
+const ROLE_LABELS = {
+  user: 'Aluno',
+  particular: 'User (Particular)',
+  trainer: 'Personal Trainer',
+  nutritionist: 'Nutricionista',
+  admin: 'Administrador',
+};
+
+// Retorna o papel efetivo no /app (permite ao Admin simular qualquer cargo)
 function getEffectiveRole() {
   if (S.profile.role === 'admin' && currentArea === 'app') {
-    return adminPreviewRole === 'trainer' ? 'trainer' : 'user';
+    return ['user', 'particular', 'trainer', 'nutritionist'].includes(adminPreviewRole)
+      ? adminPreviewRole
+      : 'user';
   }
   return S.profile.role || 'user';
 }
+
+const canManageStudents = (r = getEffectiveRole()) => r === 'trainer' || r === 'nutritionist' || r === 'admin';
+const canManageOwnWorkouts = (r = getEffectiveRole()) => r === 'trainer' || r === 'particular' || r === 'admin';
+const canManageStudentWorkouts = (r = getEffectiveRole()) => r === 'trainer' || r === 'admin';
+const canAccessProtocols = (r = getEffectiveRole()) => r === 'trainer' || r === 'admin';
 
 function sortSports(list) {
   return [...(list || [])].sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' }));
@@ -2306,11 +2324,11 @@ const setupBanner = () => P().configurado ? '' : `
    3. Configurações do Motor de IA (ai_settings) + Gerador de Treino IA
    ========================================================================= */
 function renderAdminUsers() {
-  const trainers = allProfilesList.filter(u => u.role === 'trainer' || u.role === 'admin');
+  const professionals = allProfilesList.filter(u => u.role === 'trainer' || u.role === 'nutritionist' || u.role === 'admin');
   return `
   <div class="card">
     <h2>${ICON.plus} Criar Nova Conta de Usuário (Exclusivo Administrador)</h2>
-    <p class="sub">Cadastre o Gmail e determine a senha inicial do usuário. Em seguida, defina a função (<code>user</code>, <code>trainer</code> ou <code>admin</code>) que essa conta exercerá no sistema.</p>
+    <p class="sub">Cadastre o Gmail e determine a senha inicial do usuário. Em seguida, defina o cargo que essa conta exercerá no sistema.</p>
     <form class="form" data-form="admin-create-user">
       <div class="row">
         <label class="field">
@@ -2328,8 +2346,10 @@ function renderAdminUsers() {
         <label class="field">
           <span>Função da conta *</span>
           <select name="role" required>
-            <option value="user" selected>Aluno / Usuário (user)</option>
+            <option value="user" selected>Aluno (user)</option>
+            <option value="particular">User (Particular)</option>
             <option value="trainer">Personal Trainer (trainer)</option>
+            <option value="nutritionist">Nutricionista (nutritionist)</option>
             <option value="admin">Administrador (admin)</option>
           </select>
         </label>
@@ -2344,7 +2364,7 @@ function renderAdminUsers() {
     <div class="card-head">
       <div>
         <h2>${ICON.users} Contas Registradas e Funções</h2>
-        <p class="sub">Altere a função (<code>admin</code>, <code>trainer</code>, <code>user</code>) de qualquer conta existente ou vincule alunos a um Personal Trainer.</p>
+        <p class="sub">Altere o cargo de qualquer conta existente ou vincule alunos a um Personal Trainer ou Nutricionista.</p>
       </div>
       <button class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar lista</span></button>
     </div>
@@ -2355,7 +2375,7 @@ function renderAdminUsers() {
             <th>Nome</th>
             <th>Gmail</th>
             <th>Função</th>
-            <th>Personal Vinculado</th>
+            <th>Profissional Vinculado</th>
             <th>Peso / Meta Água</th>
             <th>Pontuação</th>
           </tr>
@@ -2366,16 +2386,18 @@ function renderAdminUsers() {
               <td><b>${esc(u.nome || 'Sem nome')}</b></td>
               <td>${esc(u.email || '')}</td>
               <td>
-                <select data-action="change-user-role" data-user-id="${esc(u.id)}" data-user-email="${esc(u.email)}" style="width:155px;padding:6px 8px;font-size:.8rem">
-                  <option value="user" ${u.role === 'user' ? 'selected' : ''}>user (Aluno)</option>
-                  <option value="trainer" ${u.role === 'trainer' ? 'selected' : ''}>trainer (Personal)</option>
-                  <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>admin (Total)</option>
+                <select data-action="change-user-role" data-user-id="${esc(u.id)}" data-user-email="${esc(u.email)}" style="width:175px;padding:6px 8px;font-size:.8rem">
+                  <option value="user" ${u.role === 'user' ? 'selected' : ''}>Aluno (user)</option>
+                  <option value="particular" ${u.role === 'particular' ? 'selected' : ''}>User (Particular)</option>
+                  <option value="trainer" ${u.role === 'trainer' ? 'selected' : ''}>Personal (trainer)</option>
+                  <option value="nutritionist" ${u.role === 'nutritionist' ? 'selected' : ''}>Nutricionista</option>
+                  <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin (Total)</option>
                 </select>
               </td>
               <td>
-                <select data-action="assign-user-trainer" data-user-id="${esc(u.id)}" data-user-email="${esc(u.email)}" style="width:170px;padding:6px 8px;font-size:.8rem">
-                  <option value="">— Sem personal —</option>
-                  ${trainers.map(t => `<option value="${esc(t.id)}" ${u.trainer_id === t.id ? 'selected' : ''}>${esc(t.nome || t.email)}</option>`).join('')}
+                <select data-action="assign-user-trainer" data-user-id="${esc(u.id)}" data-user-email="${esc(u.email)}" style="width:185px;padding:6px 8px;font-size:.8rem">
+                  <option value="">— Sem vínculo —</option>
+                  ${professionals.map(t => `<option value="${esc(t.id)}" ${u.trainer_id === t.id ? 'selected' : ''}>${esc(t.nome || t.email)} (${t.role === 'nutritionist' ? 'Nutri' : t.role === 'admin' ? 'Admin' : 'Personal'})</option>`).join('')}
                 </select>
               </td>
               <td>${u.peso || 75} kg · ${fmt(u.meta_agua || 2650)} ml</td>
@@ -3321,11 +3343,13 @@ function renderAlunos() {
             <button type="submit" class="btn primary">${ICON.check}<span>Salvar permissões do aluno</span></button>
           </div>
         </form>
-      </div>
+      </div>`;
 
+      const isNutriRole = getEffectiveRole() === 'nutritionist';
+      const studentNutritionCard = `
       <div class="card">
-        <h2>${ICON.dropInline} Prescrição de Água & Plano Alimentar para ${esc(stName)}</h2>
-        <p class="sub">Defina diretamente a meta de água e o plano alimentar deste aluno. Ele visualizará em <b>Configurações → Nutrição</b> e na aba <b>Nutrição</b>.</p>
+        <h2>${ICON.dropInline} Prescrição de Água & Dieta para ${esc(stName)}</h2>
+        <p class="sub">Defina diretamente a meta de água, metas nutricionais e o plano alimentar deste aluno. Ele visualizará em <b>Configurações → Nutrição</b> e na aba <b>Nutrição</b>.</p>
         <form class="form" data-form="trainer-save-student-nutrition">
           <input type="hidden" name="student_id" value="${esc(st.id)}" />
           <div class="row-2">
@@ -3344,13 +3368,16 @@ function renderAlunos() {
           </label>
           <label class="field">
             <span>Plano Alimentar / Prescrição Nutricional</span>
-            <textarea name="prescricao" rows="5" placeholder="Ex.:\nCafé da manhã: 3 ovos + 2 fatias de pão integral + 1 fruta\nAlmoço: 150g frango + 150g arroz + salada à vontade\nLanche: Iogurte natural + aveia\nJantar: 150g patinho + batata doce">${esc(stMealPlan.prescricao || '')}</textarea>
+            <textarea name="prescricao" rows="6" placeholder="Ex.:\nCafé da manhã: 3 ovos + 2 fatias de pão integral + 1 fruta\nAlmoço: 150g frango + 150g arroz + salada à vontade\nLanche: Iogurte natural + aveia\nJantar: 150g patinho + batata doce">${esc(stMealPlan.prescricao || '')}</textarea>
           </label>
           <div>
-            <button type="submit" class="btn primary">${ICON.check}<span>Salvar Nutrição do aluno</span></button>
+            <button type="submit" class="btn food">${ICON.check}<span>Salvar Dieta e Nutrição do aluno</span></button>
           </div>
         </form>
       </div>`;
+
+      const thirdPaneHtml = isNutriRole ? studentNutritionCard : treinosPane;
+      const fourthPaneHtml = isNutriRole ? permissoesPane : `${permissoesPane}${studentNutritionCard}`;
 
       return `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
@@ -3366,7 +3393,7 @@ function renderAlunos() {
           ${ICON.rulerInline}<span>Medidas</span>${missing.medidasMissing ? '<span class="pending-dot" title="Medidas em branco"></span>' : ''}
         </button>
         <button type="button" class="top-tab ${activeSection === 'treinos' ? 'active' : ''}" data-action="set-student-section" data-id="treinos">
-          ${ICON.dumbbellInline}<span>Treinos</span>${missing.treinosMissing ? '<span class="pending-dot" title="Treinos em branco"></span>' : ''}
+          ${isNutriRole ? `${ICON.fireInline}<span>Dieta</span>` : `${ICON.dumbbellInline}<span>Treinos</span>${missing.treinosMissing ? '<span class="pending-dot" title="Treinos em branco"></span>' : ''}`}
         </button>
         <button type="button" class="top-tab ${activeSection === 'permissoes' ? 'active' : ''}" data-action="set-student-section" data-id="permissoes">
           ${ICON.check}<span>Permissões</span>
@@ -3377,8 +3404,8 @@ function renderAlunos() {
         <div class="swipe-track" id="student-editor-swipe-track" style="width:400%;transform:translate3d(-${activeSectionIdx * 25}%,0,0)">
           <div class="swipe-pane" style="width:25%">${dadosPane}</div>
           <div class="swipe-pane" style="width:25%">${medidasPane}</div>
-          <div class="swipe-pane" style="width:25%">${treinosPane}</div>
-          <div class="swipe-pane" style="width:25%">${permissoesPane}</div>
+          <div class="swipe-pane" style="width:25%">${thirdPaneHtml}</div>
+          <div class="swipe-pane" style="width:25%">${fourthPaneHtml}</div>
         </div>
       </div>`;
     }
@@ -3497,20 +3524,21 @@ function renderAlunos() {
     </div>
   </div>` : '';
 
+  const allowClasses = canManageStudentWorkouts();
   return `
   ${newStudentFormCard}
-  ${newClassFormCard}
-  ${classesListCard}
+  ${allowClasses ? newClassFormCard : ''}
+  ${allowClasses ? classesListCard : ''}
 
   <div class="card">
     <div class="card-head">
       <div>
         <h2>${ICON.users} Meus Alunos (${myStudents.length})</h2>
-        <p class="sub">Clique em <b>Editar</b> para gerenciar Dados, Medidas e Treinos de cada aluno.</p>
+        <p class="sub">${allowClasses ? 'Clique em <b>Editar</b> para gerenciar Dados, Medidas, Treinos e Permissões de cada aluno.' : 'Clique em <b>Editar</b> para gerenciar Dados, Medidas, Dieta e Permissões de cada aluno.'}</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" class="btn primary small" data-action="toggle-new-student-form">${ICON.plus}<span>${showNewStudentForm ? 'Fechar cadastro' : 'Registrar Novo Aluno'}</span></button>
-        <button type="button" class="btn body small" data-action="toggle-new-class-form">${ICON.users}<span>${showNewClassForm ? 'Fechar turma' : 'Criar Turma'}</span></button>
+        ${allowClasses ? `<button type="button" class="btn body small" data-action="toggle-new-class-form">${ICON.users}<span>${showNewClassForm ? 'Fechar turma' : 'Criar Turma'}</span></button>` : ''}
         <button type="button" class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>
       </div>
     </div>
@@ -3849,7 +3877,7 @@ function renderTreinos() {
 
   const k = dkey(), sessions = peek(k).sessions;
   const effRole = getEffectiveRole();
-  const canManageWorkouts = effRole === 'trainer' || effRole === 'admin';
+  const canManageWorkouts = canManageOwnWorkouts(effRole);
   const sportEnabled = Boolean(S.profile.sportPlanEnabled);
   const mySport = S.profile.esporte || '';
   const allMySportW = Array.isArray(S.sportWorkouts) ? S.sportWorkouts : [];
@@ -4351,6 +4379,56 @@ function renderAvatarHtml(size = 'sm') {
   return `<div class="${cls}" title="Foto de perfil">${initials || ICON.user}</div>`;
 }
 
+function renderSettingsDropdownHtml() {
+  const isRealAdmin = S.profile.role === 'admin';
+  const activeTab = (currentArea === 'admin' ? adminRoute === 'configuracoes' : route === 'configuracoes') ? settingsTab : null;
+  const items = [
+    { id: 'conta', icon: ICON.user, label: 'Conta' },
+    { id: 'lembretes', icon: ICON.bell, label: 'Lembretes' },
+    { id: 'treinos', icon: ICON.dumbbellInline, label: 'Treinos' },
+    { id: 'nutricao', icon: ICON.dropInline, label: 'Nutrição' },
+  ];
+  return `
+    ${items.map(it => `
+      <button type="button" class="settings-dropdown-item ${activeTab === it.id ? 'active' : ''}" role="menuitem" data-action="open-settings-section" data-id="${it.id}">
+        ${it.icon}<span>${it.label}</span>
+      </button>
+    `).join('')}
+    ${isRealAdmin ? `
+      <div class="settings-dropdown-sep"></div>
+      <button type="button" class="settings-dropdown-item ${activeTab === 'admin' ? 'active' : ''}" role="menuitem" data-action="open-settings-section" data-id="admin">
+        ${ICON.shield}<span>Modo de Visualização & Admin</span>
+      </button>
+    ` : ''}`;
+}
+
+function syncSettingsDropdownUI() {
+  const appDd = $('#app-settings-dropdown');
+  const adminDd = $('#admin-settings-dropdown');
+  const appBtn = $('#topbar-settings-btn');
+  const adminBtn = $('#admin-settings-btn');
+  const html = settingsDropdownOpen ? renderSettingsDropdownHtml() : '';
+
+  if (appDd) {
+    const showApp = settingsDropdownOpen && currentArea === 'app';
+    appDd.style.display = showApp ? 'grid' : 'none';
+    if (showApp) appDd.innerHTML = html;
+  }
+  if (adminDd) {
+    const showAdmin = settingsDropdownOpen && currentArea === 'admin';
+    adminDd.style.display = showAdmin ? 'grid' : 'none';
+    if (showAdmin) adminDd.innerHTML = html;
+  }
+  if (appBtn) {
+    appBtn.setAttribute('aria-expanded', String(settingsDropdownOpen && currentArea === 'app'));
+    appBtn.classList.toggle('active', (settingsDropdownOpen && currentArea === 'app') || route === 'configuracoes');
+  }
+  if (adminBtn) {
+    adminBtn.setAttribute('aria-expanded', String(settingsDropdownOpen && currentArea === 'admin'));
+    adminBtn.classList.toggle('active', (settingsDropdownOpen && currentArea === 'admin') || adminRoute === 'configuracoes');
+  }
+}
+
 function renderConfiguracoes() {
   const k = dkey();
   const notif = S.notifications || {};
@@ -4362,74 +4440,12 @@ function renderConfiguracoes() {
   const mealTimes = Array.isArray(notif.mealTimes) && notif.mealTimes.length ? [...notif.mealTimes].sort() : ['08:00', '12:00', '16:00', '20:00'];
   const workoutTime = notif.workoutTime || '18:00';
 
-  // Lista principal de opções de Configurações (Ordem: Conta, Lembretes, Treinos, Nutrição)
   const isRealAdmin = S.profile.role === 'admin';
   const currViewLabel = currentArea === 'admin'
     ? 'Painel Administrativo'
-    : (adminPreviewRole === 'trainer' ? 'Personal Trainer' : 'Aluno');
-  if (!settingsTab) {
-    const activeRemindersCount = [waterOn, mealOn, workoutOn].filter(Boolean).length;
-    const daysCount = (S.trainingDays || []).length;
-    return `
-    <div class="settings-list">
-      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="conta">
-        <div class="settings-item-left">
-          <div class="settings-item-icon">${ICON.user}</div>
-          <div>
-            <div class="settings-item-title">Conta</div>
-            <div class="settings-item-sub">Foto de perfil, informações da conta e sair</div>
-          </div>
-        </div>
-        <span class="settings-chevron">›</span>
-      </button>
+    : (ROLE_LABELS[adminPreviewRole] || 'Aluno');
 
-      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="lembretes">
-        <div class="settings-item-left">
-          <div class="settings-item-icon">${ICON.bell}</div>
-          <div>
-            <div class="settings-item-title">Lembretes</div>
-            <div class="settings-item-sub">Hidratação (timer), Alimentação e Treino (despertador) · ${activeRemindersCount} de 3 ativos</div>
-          </div>
-        </div>
-        <span class="settings-chevron">›</span>
-      </button>
-
-      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="treinos">
-        <div class="settings-item-left">
-          <div class="settings-item-icon">${ICON.dumbbellInline}</div>
-          <div>
-            <div class="settings-item-title">Treinos</div>
-            <div class="settings-item-sub">Dias de treino na semana · ${daysCount} ${daysCount === 1 ? 'dia marcado' : 'dias marcados'}</div>
-          </div>
-        </div>
-        <span class="settings-chevron">›</span>
-      </button>
-
-      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="nutricao">
-        <div class="settings-item-left">
-          <div class="settings-item-icon">${ICON.dropInline}</div>
-          <div>
-            <div class="settings-item-title">Nutrição (Água e Alimentação)</div>
-            <div class="settings-item-sub">Meta diária de água (${fmt(waterGoal(k))} ml) e planejamento de refeições</div>
-          </div>
-        </div>
-        <span class="settings-chevron">›</span>
-      </button>
-
-      ${isRealAdmin ? `
-      <button type="button" class="settings-item" data-action="set-settings-tab" data-id="admin">
-        <div class="settings-item-left">
-          <div class="settings-item-icon">${ICON.shield}</div>
-          <div>
-            <div class="settings-item-title">Modo de Visualização & Administração</div>
-            <div class="settings-item-sub">Visão atual: ${currViewLabel} · Ir para App (Aluno/Personal) ou Painel Administrativo</div>
-          </div>
-        </div>
-        <span class="settings-chevron">›</span>
-      </button>` : ''}
-    </div>`;
-  }
-
+  const activeSection = settingsTab || 'conta';
   const sectionTitleMap = {
     conta: 'Configurações · Conta',
     lembretes: 'Configurações · Lembretes',
@@ -4439,11 +4455,11 @@ function renderConfiguracoes() {
   };
   const backBar = `
   <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-    <button type="button" class="btn ghost small" data-action="set-settings-tab" data-id="menu">← Voltar para Configurações</button>
-    <span class="note" style="margin:0">${sectionTitleMap[settingsTab] || 'Configurações'}</span>
+    <button type="button" class="btn ghost small" data-action="close-settings-page">← Voltar</button>
+    <span class="note" style="margin:0">${sectionTitleMap[activeSection] || 'Configurações'}</span>
   </div>`;
 
-  if (settingsTab === 'treinos') {
+  if (activeSection === 'treinos') {
     const canEditDays = hasStudentPermission('canEditTrainingDays');
     return `
     ${backBar}
@@ -4455,7 +4471,7 @@ function renderConfiguracoes() {
     </div>`;
   }
 
-  if (settingsTab === 'nutricao') {
+  if (activeSection === 'nutricao') {
     const canEditWater = hasStudentPermission('canEditWaterGoal');
     const canEditMeal = hasStudentPermission('canEditMealPlan');
     const autoWater = Math.round(((Number(P().peso) || 70) * 35) / 50) * 50;
@@ -4467,7 +4483,7 @@ function renderConfiguracoes() {
     <div class="card">
       <h2>${ICON.dropInline} Meta diária de Água</h2>
       <p class="sub">Defina uma meta personalizada em ml ou deixe em branco para usar o cálculo automático baseado no seu peso (${fmt(autoWater)} ml/dia).</p>
-      ${!canEditWater ? '<p class="note" style="margin:0 0 10px;color:var(--food)">Edição controlada pelo seu Personal Trainer. Solicite permissão em Meus Alunos → Permissões para alterar.</p>' : ''}
+      ${!canEditWater ? '<p class="note" style="margin:0 0 10px;color:var(--food)">Edição controlada pelo seu profissional responsável (somente visualização).</p>' : ''}
       <form class="form" data-form="settings-water-goal">
         <div class="row-2" style="align-items:end">
           <label class="field">
@@ -4487,7 +4503,7 @@ function renderConfiguracoes() {
     <div class="card">
       <h2>${ICON.fireInline} Metas Nutricionais (Opcional)</h2>
       <p class="sub">Se desejar sobrescrever o cálculo automático, defina metas específicas de calorias e proteína diárias.</p>
-      ${!canEditMeal ? '<p class="note" style="margin:0 0 10px;color:var(--food)">Edição controlada pelo seu Personal Trainer (somente visualização).</p>' : ''}
+      ${!canEditMeal ? '<p class="note" style="margin:0 0 10px;color:var(--food)">Edição controlada pelo seu profissional responsável (somente visualização).</p>' : ''}
       <form class="form" data-form="settings-meal-plan">
         <div class="row-2">
           <label class="field">
@@ -4507,18 +4523,24 @@ function renderConfiguracoes() {
     </div>`;
   }
 
-  if (settingsTab === 'admin' && isRealAdmin) {
+  if (activeSection === 'admin' && isRealAdmin) {
     return `
     ${backBar}
     <div class="card">
       <h2>${ICON.shield} Alternar Interface (Administrador)</h2>
-      <p class="sub">Escolha qual ponto de vista deseja avaliar no aplicativo ou retorne ao Painel Administrativo. Visão atual: <b>${currViewLabel}</b>.</p>
+      <p class="sub">Escolha qual cargo deseja simular no aplicativo ou retorne ao Painel Administrativo. Visão atual: <b>${currViewLabel}</b>.</p>
       <div style="display:grid;gap:10px">
         <button type="button" class="btn ${currentArea === 'app' && adminPreviewRole === 'user' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="user">
           ${ICON.user}<span>Ir para App / Aluno</span>
         </button>
+        <button type="button" class="btn ${currentArea === 'app' && adminPreviewRole === 'particular' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="particular">
+          ${ICON.dumbbellInline}<span>Ir para App / User (Particular)</span>
+        </button>
         <button type="button" class="btn ${currentArea === 'app' && adminPreviewRole === 'trainer' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="trainer">
-          ${ICON.users}<span>Ir para App / Personal</span>
+          ${ICON.users}<span>Ir para App / Personal Trainer</span>
+        </button>
+        <button type="button" class="btn ${currentArea === 'app' && adminPreviewRole === 'nutritionist' ? 'primary' : 'ghost'}" data-action="switch-to-app-view" data-id="nutritionist">
+          ${ICON.fireInline}<span>Ir para App / Nutricionista</span>
         </button>
         <button type="button" class="btn ${currentArea === 'admin' ? 'primary' : 'body'}" data-action="switch-to-admin-view">
           ${ICON.shield}<span>Painel Administrativo</span>
@@ -4653,7 +4675,7 @@ function renderConfiguracoes() {
       ${renderAvatarHtml('lg')}
       <div style="display:grid;gap:6px">
         <div style="font-family:var(--font-display);font-weight:700;font-size:1.15rem">${esc(S.profile.nome || currentUserEmail)}</div>
-        <div class="note" style="margin:0">${esc(currentUserEmail)} · Perfil: <b>${esc(getEffectiveRole().toUpperCase())}</b></div>
+        <div class="note" style="margin:0">${esc(currentUserEmail)} · Perfil: <b>${esc(ROLE_LABELS[getEffectiveRole()] || getEffectiveRole().toUpperCase())}</b></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
           <label class="btn ghost small" style="cursor:pointer">
             <span>Alterar foto de perfil</span>
@@ -4881,7 +4903,7 @@ async function enterAppWithUser(email, stateData, userId = null) {
   saveLocalState();
 
   const role = S.profile.role || 'user';
-  if (role === 'admin' || role === 'trainer') {
+  if (role === 'admin' || role === 'trainer' || role === 'nutritionist') {
     await fetchAllProfilesForAdminOrTrainer();
   }
 
@@ -4912,6 +4934,7 @@ async function logoutUser() {
   editingStudentId = null;
   editingStudentSection = null;
   editingSportId = null;
+  settingsDropdownOpen = false;
   localStorage.removeItem(SESSION_KEY);
   $('#app-shell').style.display = 'none';
   $('#admin-shell').style.display = 'none';
@@ -4960,10 +4983,16 @@ function render(animate = false) {
     toast('Acesso negado: a rota /admin é restrita a administradores.');
   }
 
-  if (currentArea === 'app' && (route === 'alunos' || route === 'protocolos') && effRole === 'user') {
+  if (currentArea === 'app' && route === 'protocolos' && !canAccessProtocols(effRole)) {
     route = 'inicio';
     location.hash = '#/app/inicio';
     toast('Acesso restrito a Personal Trainers.');
+  }
+
+  if (currentArea === 'app' && route === 'alunos' && !canManageStudents(effRole)) {
+    route = 'inicio';
+    location.hash = '#/app/inicio';
+    toast('Acesso restrito a Personal Trainers e Nutricionistas.');
   }
 
   $('#auth-gate').style.display = 'none';
@@ -4976,7 +5005,7 @@ function render(animate = false) {
     $('#admin-page-title').textContent = ADMIN_TITLES[adminRoute] || ADMIN_TITLES.users;
     const adminSettingsBtn = $('#admin-settings-btn');
     if (adminSettingsBtn) {
-      adminSettingsBtn.classList.toggle('active', adminRoute === 'configuracoes');
+      adminSettingsBtn.classList.toggle('active', adminRoute === 'configuracoes' || settingsDropdownOpen);
     }
     const adminTabsEl = $('#admin-top-tabs');
     if (adminTabsEl) {
@@ -4986,6 +5015,7 @@ function render(animate = false) {
     $$('.admin-nav-link').forEach(a => a.classList.toggle('active', a.dataset.adminRoute === adminRoute));
     const el = $('#admin-screen-content');
     el.innerHTML = (ADMIN_RENDER[adminRoute] || ADMIN_RENDER.users)();
+    syncSettingsDropdownUI();
     return;
   }
 
@@ -4993,11 +5023,11 @@ function render(animate = false) {
   $('#admin-shell').style.display = 'none';
   $('#app-shell').style.display = '';
 
-  // Abas Protocolos e Meus Alunos aparecem para Personal ('trainer') ou Admin simulando Personal
+  // Protocolos: apenas Personal ('trainer'); Meus Alunos: Personal ('trainer') e Nutricionista ('nutritionist')
   const navProtocolos = $('#nav-protocolos');
-  if (navProtocolos) navProtocolos.style.display = effRole === 'trainer' ? '' : 'none';
+  if (navProtocolos) navProtocolos.style.display = canAccessProtocols(effRole) ? '' : 'none';
   const navAlunos = $('#nav-alunos');
-  if (navAlunos) navAlunos.style.display = effRole === 'trainer' ? '' : 'none';
+  if (navAlunos) navAlunos.style.display = canManageStudents(effRole) ? '' : 'none';
 
   // Topo esquerdo: Foto de perfil (espaço reservado) + Nome do Usuário acima do dia de hoje e título da aba
   const topProfile = $('#topbar-profile');
@@ -5012,7 +5042,7 @@ function render(animate = false) {
   $('#topbar-score').innerHTML = `${ring(sc.total / 100, 34, 5, 'var(--lime)')}<b>${sc.total}</b><span>pts hoje</span>`;
 
   const settingsBtn = $('#topbar-settings-btn');
-  if (settingsBtn) settingsBtn.classList.toggle('active', route === 'configuracoes');
+  if (settingsBtn) settingsBtn.classList.toggle('active', route === 'configuracoes' || settingsDropdownOpen);
 
   // Na barra lateral do /app não há mais botão Sair (fica em Configurações -> Conta)
   $('#nav-user').innerHTML = `
@@ -5032,6 +5062,7 @@ function render(animate = false) {
       setTimeout(() => el.classList.remove('enter'), 1100);
     }
   }
+  syncSettingsDropdownUI();
 }
 
 function go() {
@@ -5238,75 +5269,84 @@ const ACTIONS = {
   'enable-notifications': () => requestNotificationPermission(),
   'switch-to-app-view': async id => {
     if (S.profile.role === 'admin') {
-      adminPreviewRole = id === 'trainer' ? 'trainer' : 'user';
-      if (adminPreviewRole === 'trainer') {
+      const validRoles = ['user', 'particular', 'trainer', 'nutritionist'];
+      adminPreviewRole = validRoles.includes(id) ? id : 'user';
+      if (canManageStudents(adminPreviewRole)) {
         await fetchAllProfilesForAdminOrTrainer();
       }
     }
+    settingsDropdownOpen = false;
     currentArea = 'app';
     route = 'inicio';
     location.hash = '#/app/inicio';
     render(true);
     if (S.profile.role === 'admin') {
-      toast(adminPreviewRole === 'trainer' ? 'Visualizando como Personal' : 'Visualizando como Aluno');
+      toast(`Visualizando como ${ROLE_LABELS[adminPreviewRole] || adminPreviewRole}`);
     }
   },
   'toggle-admin-preview-role': async () => {
     if (S.profile.role !== 'admin') return;
     adminPreviewRole = adminPreviewRole === 'trainer' ? 'user' : 'trainer';
-    if (adminPreviewRole === 'trainer') {
+    if (canManageStudents(adminPreviewRole)) {
       await fetchAllProfilesForAdminOrTrainer();
-    } else if (route === 'alunos') {
+    } else if (route === 'alunos' || route === 'protocolos') {
       route = 'inicio';
       location.hash = '#/app/inicio';
     }
+    settingsDropdownOpen = false;
     render(true);
-    toast(adminPreviewRole === 'trainer' ? 'Alternado para visão de Personal' : 'Alternado para visão de Aluno');
+    toast(`Alternado para visão de ${ROLE_LABELS[adminPreviewRole] || adminPreviewRole}`);
   },
   'open-settings': () => {
-    // Se as configurações já estiverem abertas, apertar na engrenagem uma segunda vez fecha e volta para a tela anterior
-    if (currentArea === 'app' && route === 'configuracoes') {
-      const target = previousRouteBeforeSettings && previousRouteBeforeSettings !== 'configuracoes'
-        ? previousRouteBeforeSettings
-        : 'inicio';
-      settingsTab = null;
-      route = target;
-      location.hash = `#/app/${target}`;
-      render(true);
-      return;
-    }
-    if (route && route !== 'configuracoes') {
-      previousRouteBeforeSettings = route;
-    }
-    currentArea = 'app';
-    settingsTab = null; // sempre abre exibindo a lista de opções
-    route = 'configuracoes';
-    location.hash = '#/app/configuracoes';
-    render(true);
+    settingsDropdownOpen = !settingsDropdownOpen;
+    syncSettingsDropdownUI();
   },
   'open-admin-settings': () => {
     if (S.profile.role !== 'admin') return;
-    if (currentArea === 'admin' && adminRoute === 'configuracoes') {
+    settingsDropdownOpen = !settingsDropdownOpen;
+    syncSettingsDropdownUI();
+  },
+  'open-settings-section': id => {
+    const validTabs = ['conta', 'lembretes', 'treinos', 'nutricao', 'admin'];
+    const tab = validTabs.includes(id) ? id : 'conta';
+    settingsDropdownOpen = false;
+    settingsTab = tab;
+    if (currentArea === 'admin') {
+      if (adminRoute && adminRoute !== 'configuracoes') {
+        previousAdminRouteBeforeSettings = adminRoute;
+      }
+      adminRoute = 'configuracoes';
+      location.hash = '#/admin/configuracoes';
+    } else {
+      if (route && route !== 'configuracoes') {
+        previousRouteBeforeSettings = route;
+      }
+      currentArea = 'app';
+      route = 'configuracoes';
+      location.hash = '#/app/configuracoes';
+    }
+    render(true);
+  },
+  'close-settings-page': () => {
+    settingsDropdownOpen = false;
+    if (currentArea === 'admin') {
       const target = previousAdminRouteBeforeSettings && previousAdminRouteBeforeSettings !== 'configuracoes'
         ? previousAdminRouteBeforeSettings
         : 'users';
-      settingsTab = null;
       adminRoute = target;
       location.hash = `#/admin/${target}`;
       render(true);
       return;
     }
-    if (adminRoute && adminRoute !== 'configuracoes') {
-      previousAdminRouteBeforeSettings = adminRoute;
-    }
-    currentArea = 'admin';
-    settingsTab = null;
-    adminRoute = 'configuracoes';
-    location.hash = '#/admin/configuracoes';
+    const target = previousRouteBeforeSettings && previousRouteBeforeSettings !== 'configuracoes'
+      ? previousRouteBeforeSettings
+      : 'inicio';
+    route = target;
+    location.hash = `#/app/${target}`;
     render(true);
   },
   'set-settings-tab': id => {
-    settingsTab = ['treinos', 'nutricao', 'lembretes', 'conta', 'admin'].includes(id) ? id : null;
+    settingsTab = ['treinos', 'nutricao', 'lembretes', 'conta', 'admin'].includes(id) ? id : 'conta';
     render();
   },
   'reset-water-goal': async () => {
@@ -5380,11 +5420,11 @@ const ACTIONS = {
     render();
   },
   'new-my-sport-workout': () => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar treinos esportivos.');
+    if (!canManageOwnWorkouts()) return toast('Você não tem permissão para criar treinos esportivos.');
     openSportWorkoutDialog(null, currentUserId || '__self__', '', S.profile.esporte || '');
   },
   'del-my-sport-workout': async id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode excluir treinos esportivos.');
+    if (!canManageOwnWorkouts()) return toast('Você não tem permissão para excluir treinos esportivos.');
     const list = Array.isArray(S.sportWorkouts) ? S.sportWorkouts : [];
     const sw = list.find(x => String(x.id) === String(id));
     if (!sw || !confirm(`Excluir o treino esportivo "${sw.nome}"?`)) return;
@@ -5395,11 +5435,11 @@ const ACTIONS = {
     commit('Treino esportivo excluído');
   },
   'new-sport-workout-template': () => {
-    if (S.profile.role !== 'admin' && getEffectiveRole() !== 'trainer') return toast('Permissão negada.');
+    if (S.profile.role !== 'admin' && !canManageStudentWorkouts()) return toast('Permissão negada.');
     openSportWorkoutDialog(null, '', '', '');
   },
   'new-student-sport-workout': (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar treinos esportivos.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode criar treinos esportivos para alunos.');
     openSportWorkoutDialog(null, id, btn.dataset.name || '', btn.dataset.sport || '');
   },
   'edit-sport-workout': id => {
@@ -5408,7 +5448,7 @@ const ACTIONS = {
     openSportWorkoutDialog(sw, '', '', sw.esporte || '');
   },
   'edit-student-sport-workout': (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos esportivos.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode editar treinos esportivos de alunos.');
     const studentId = btn.dataset.studentId;
     const list = studentSportWorkoutsMap[String(studentId)] || [];
     const sw = list.find(x => String(x.id) === String(id));
@@ -5426,7 +5466,7 @@ const ACTIONS = {
     toast('Modelo esportivo excluído');
   },
   'del-student-sport-workout': async (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode excluir treinos esportivos.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode excluir treinos esportivos de alunos.');
     const studentId = btn.dataset.studentId;
     const list = studentSportWorkoutsMap[String(studentId)] || [];
     const sw = list.find(x => String(x.id) === String(id));
@@ -5446,7 +5486,7 @@ const ACTIONS = {
     toast('Treino esportivo excluído');
   },
   'apply-sport-template': async (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode aplicar treinos.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode aplicar treinos.');
     const studentId = btn.dataset.studentId;
     const tpl = sportWorkoutsCatalog.find(x => String(x.id) === String(id));
     if (!tpl || !studentId) return;
@@ -5497,7 +5537,7 @@ const ACTIONS = {
     if (!box || !dlg) return;
     const displayName = S.profile.nome || currentUserEmail.split('@')[0];
     const effRole = getEffectiveRole();
-    const roleLabel = effRole === 'trainer' ? 'Personal Trainer' : (S.profile.role === 'admin' ? 'Administrador (Aluno)' : 'Aluno');
+    const roleLabel = ROLE_LABELS[effRole] || effRole;
     box.innerHTML = `
       ${renderAvatarHtml('xl')}
       <div class="profile-clipboard-name">${esc(displayName)}</div>
@@ -5509,7 +5549,7 @@ const ACTIONS = {
     $('#profile-card-dialog')?.close();
   },
   'open-student-editor': id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar alunos.');
+    if (!canManageStudents()) return toast('Apenas Personal Trainers e Nutricionistas podem editar alunos.');
     editingClassWorkoutsId = null;
     editingStudentId = String(id);
     editingStudentSection = 'dados'; // sempre abre direto na Top Tab Dados
@@ -5553,7 +5593,7 @@ const ACTIONS = {
     toast(`Esporte "${sp.nome}" removido`);
   },
   'del-student-measure': async (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode remover medidas.');
+    if (!canManageStudents()) return toast('Apenas Personal Trainers e Nutricionistas podem remover medidas de alunos.');
     const studentId = btn.dataset.studentId;
     if (sb && currentUserId) {
       try { await sb.from('body_measurements').delete().eq('id', id); } catch (e) { /* ignora */ }
@@ -5659,26 +5699,29 @@ const ACTIONS = {
     toast('Exercício removido do catálogo');
   },
   'generate-quick-ai-workout': () => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar planos de treino.');
+    if (!canManageOwnWorkouts()) return toast('Você não tem permissão para gerar treinos.');
     openAiWorkoutDialog('', '');
   },
   'open-ai-workout-dialog': (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode gerar treinos.');
+    const isForStudent = Boolean(id);
+    if (isForStudent ? !canManageStudentWorkouts() : !canManageOwnWorkouts()) {
+      return toast('Você não tem permissão para gerar treinos.');
+    }
     openAiWorkoutDialog(id || '', btn?.dataset?.name || '');
   },
   'close-ai-workout-dialog': () => $('#ai-workout-dialog')?.close(),
   'new-protocol': () => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar protocolos.');
+    if (!canAccessProtocols()) return toast('Apenas o Personal Trainer pode criar protocolos.');
     openProtocolDialog(null);
   },
   'edit-protocol': id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar protocolos.');
+    if (!canAccessProtocols()) return toast('Apenas o Personal Trainer pode editar protocolos.');
     const pr = workoutProtocols.find(p => String(p.id) === String(id));
     if (!pr) return toast('Protocolo não encontrado.');
     openProtocolDialog(pr);
   },
   'del-protocol': async id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode excluir protocolos.');
+    if (!canAccessProtocols()) return toast('Apenas o Personal Trainer pode excluir protocolos.');
     const pr = workoutProtocols.find(p => String(p.id) === String(id));
     if (!pr || !confirm(`Excluir o protocolo "${pr.nome}"?`)) return;
     if (sb && String(id).length > 10) {
@@ -5705,12 +5748,12 @@ const ACTIONS = {
   },
   'close-protocol-dialog': () => $('#protocol-dialog')?.close(),
   'prescribe-workout': (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode prescrever treinos.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode prescrever treinos.');
     selectedStudentId = id;
     openWorkoutDialog(null, id, btn.dataset.name);
   },
   'edit-student-workout': (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode editar treinos de alunos.');
     const studentId = btn.dataset.studentId;
     const studentName = btn.dataset.studentName;
     const list = studentWorkoutsMap[String(studentId)] || [];
@@ -5719,7 +5762,7 @@ const ACTIONS = {
     openWorkoutDialog(workout, studentId, studentName);
   },
   'del-student-workout': async (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode remover treinos.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode remover treinos de alunos.');
     const studentId = btn.dataset.studentId;
     const list = studentWorkoutsMap[String(studentId)] || [];
     const workout = list.find(w => String(w.id) === String(id));
@@ -5835,7 +5878,7 @@ const ACTIONS = {
     commit('Treino removido');
   },
   'del-measure': async id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode remover medidas.');
+    if (!hasStudentPermission('canAddMeasures')) return toast('Apenas o Personal Trainer pode remover medidas.');
     S.measures = S.measures.filter(x => String(x.id) !== String(id));
     if (sb && currentUserId) {
       try { await sb.from('body_measurements').delete().eq('id', id); } catch (e) { /* ignora */ }
@@ -5851,7 +5894,7 @@ const ACTIONS = {
     commit();
   },
   'del-workout': async id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o seu Personal Trainer pode excluir planos de treino.');
+    if (!canManageOwnWorkouts()) return toast('Você não tem permissão para excluir planos de treino.');
     const w = S.workouts.find(x => String(x.id) === String(id));
     if (w && confirm(`Excluir "${w.nome}"?`)) {
       S.workouts = S.workouts.filter(x => String(x.id) !== String(id));
@@ -5862,11 +5905,11 @@ const ACTIONS = {
     }
   },
   'new-workout': () => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o seu Personal Trainer pode criar planos de treino.');
+    if (!canManageOwnWorkouts()) return toast('Você não tem permissão para criar planos de treino.');
     openWorkoutDialog();
   },
   'edit-workout': id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o seu Personal Trainer pode editar planos de treino.');
+    if (!canManageOwnWorkouts()) return toast('Você não tem permissão para editar planos de treino.');
     openWorkoutDialog(S.workouts.find(x => String(x.id) === String(id)));
   },
   'add-ex-row': () => addExRow(),
@@ -5945,7 +5988,7 @@ const ACTIONS = {
   'close-meal-plan-dialog': () => $('#meal-plan-dialog')?.close(),
   'close-dialog': () => $('#workout-dialog').close(),
   'open-class-workouts': id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar treinos da turma.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode editar treinos da turma.');
     editingClassWorkoutsId = String(id);
     editingStudentId = null;
     editingStudentSection = null;
@@ -5984,7 +6027,7 @@ const ACTIONS = {
     render();
   },
   'open-class-tab-add': id => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode adicionar abas à turma.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode adicionar abas à turma.');
     openClassTabAddDialog(id);
   },
   'close-class-tab-add-dialog': () => $('#class-tab-add-dialog')?.close(),
@@ -5993,7 +6036,7 @@ const ACTIONS = {
     render();
   },
   'delete-class-tab': async (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode excluir abas da turma.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode excluir abas da turma.');
     const classId = btn.dataset.classId;
     const tabs = getClassTabs(classId);
     const target = tabs.find(t => String(t.id) === String(id));
@@ -6042,11 +6085,11 @@ const ACTIONS = {
     toast(`Aba "${lbl}" excluída`);
   },
   'open-add-class-exercise': (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode adicionar exercícios.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode adicionar exercícios.');
     openClassExerciseDialog(btn.dataset.classId, id, -1, null);
   },
   'open-edit-class-exercise': (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar exercícios.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode editar exercícios.');
     const classId = btn.dataset.classId;
     const workoutId = btn.dataset.workoutId;
     const idx = Number(id);
@@ -6056,7 +6099,7 @@ const ACTIONS = {
     openClassExerciseDialog(classId, workoutId, idx, item);
   },
   'del-class-exercise': async (id, btn) => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode remover exercícios.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode remover exercícios.');
     const classId = btn.dataset.classId;
     const workoutId = btn.dataset.workoutId;
     const idx = Number(id);
@@ -6522,7 +6565,7 @@ function openAiWorkoutDialog(targetUserId = '', targetStudentName = '') {
 /* ---------- Formulários ---------- */
 const FORMS = {
   'protocol': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode salvar protocolos.');
+    if (!canAccessProtocols()) return toast('Apenas o Personal Trainer pode salvar protocolos.');
     const pid = (f.pid.value || '').trim();
     const tipo = f.tipo?.value === 'esportivo' ? 'esportivo' : 'fisico';
     const esporte = tipo === 'esportivo' ? (f.esporte?.value || '').trim() : '';
@@ -6608,14 +6651,14 @@ const FORMS = {
   },
 
   'apply-protocol-student': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode aplicar protocolos.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode aplicar protocolos.');
     const protocolId = (f.protocol_id?.value || '').trim();
     const studentId = (f.student_id?.value || '').trim();
     await applyProtocolToStudent(protocolId, studentId);
   },
 
   'trainer-save-prompt': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode salvar este prompt.');
+    if (!canManageOwnWorkouts()) return toast('Você não tem permissão para salvar este prompt.');
     S.profile.trainerAiPrompt = (f.trainer_ai_prompt?.value || '').trim();
     saveLocalState();
     await syncProfileToSupabase();
@@ -6623,17 +6666,20 @@ const FORMS = {
   },
 
   'trainer-generate-ai': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode gerar treinos.');
     const foco = (f.foco?.value || 'Peito e Tríceps').trim();
     const qtd = Number(f.qtd?.value) || 5;
     const prompt = (f.prompt?.value || '').trim();
     const targetUserId = (f.target_user_id?.value || '').trim();
     const targetStudentName = (f.target_student_name?.value || '').trim();
+    const isForStudent = Boolean(targetUserId && String(targetUserId) !== String(currentUserId));
+    if (isForStudent ? !canManageStudentWorkouts() : !canManageOwnWorkouts()) {
+      return toast('Você não tem permissão para gerar treinos.');
+    }
     $('#ai-workout-dialog')?.close();
     await generateWorkoutFromCatalog({ foco, qtd, prompt, targetUserId, targetStudentName });
   },
   'class-tab-add': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode adicionar abas à turma.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode adicionar abas à turma.');
     const classId = (f.class_id.value || '').trim();
     const rawSize = (f.group_size.value || '').trim();
     const descricao = (f.descricao.value || '').trim();
@@ -6654,7 +6700,7 @@ const FORMS = {
   },
 
   'class-tab-settings': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar esta aba.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode editar esta aba.');
     const classId = (f.class_id.value || '').trim();
     const workoutId = (f.workout_id.value || '').trim();
     const rawNome = (f.nome.value || '').trim();
@@ -6676,7 +6722,7 @@ const FORMS = {
   },
 
   'class-exercise': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode salvar exercícios da turma.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode salvar exercícios da turma.');
     const classId = (f.class_id.value || '').trim();
     const workoutId = (f.workout_id.value || '').trim();
     const exIdx = Number(f.ex_idx.value);
@@ -6701,7 +6747,7 @@ const FORMS = {
   },
 
   'trainer-save-class': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas Personal Trainers podem criar turmas.');
+    if (!canManageStudentWorkouts()) return toast('Apenas Personal Trainers podem criar turmas.');
     const classId = (f.class_id?.value || '').trim();
     const nome = (f.nome.value || '').trim();
     const esporte = (f.esporte?.value || '').trim();
@@ -6761,11 +6807,19 @@ const FORMS = {
   },
 
   'sport-workout': async f => {
-    if (getEffectiveRole() === 'user' && S.profile.role !== 'admin') {
-      return toast('Apenas Personal Trainers e Administradores podem salvar treinos esportivos.');
-    }
     const swid = (f.swid.value || '').trim();
     const targetUserId = (f.target_user_id.value || '').trim();
+    const isForSelfCheck = targetUserId === '__self__' || (targetUserId && currentUserId && String(targetUserId) === String(currentUserId));
+    const isForStudentCheck = Boolean(targetUserId && !isForSelfCheck);
+    if (isForSelfCheck && !canManageOwnWorkouts()) {
+      return toast('Você não tem permissão para salvar treinos esportivos.');
+    }
+    if (isForStudentCheck && !canManageStudentWorkouts()) {
+      return toast('Apenas Personal Trainers podem salvar treinos esportivos para alunos.');
+    }
+    if (!isForSelfCheck && !isForStudentCheck && S.profile.role !== 'admin' && !canManageStudentWorkouts()) {
+      return toast('Permissão negada.');
+    }
     const esporte = (f.esporte.value || '').trim();
     const nome = (f.nome.value || '').trim();
     const foco = (f.foco.value || '').trim();
@@ -6922,8 +6976,8 @@ const FORMS = {
   },
 
   'trainer-create-student': async f => {
-    if (S.profile.role !== 'trainer' && S.profile.role !== 'admin') {
-      return toast('Apenas Personal Trainers podem registrar novos alunos.');
+    if (!canManageStudents() && S.profile.role !== 'admin') {
+      return toast('Apenas Personal Trainers e Nutricionistas podem registrar novos alunos.');
     }
     const nome = f.nome.value.trim();
     const email = f.email.value.trim().toLowerCase();
@@ -7317,7 +7371,7 @@ const FORMS = {
   },
 
   'trainer-save-student-permissions': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode alterar permissões.');
+    if (!canManageStudents()) return toast('Apenas Personal Trainers e Nutricionistas podem alterar permissões.');
     const studentId = (f.student_id?.value || '').trim();
     const st = allProfilesList.find(u => String(u.id) === String(studentId));
     if (!st) return toast('Aluno não encontrado.');
@@ -7352,7 +7406,7 @@ const FORMS = {
   },
 
   'trainer-save-student-nutrition': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode prescrever nutrição para o aluno.');
+    if (!canManageStudents()) return toast('Apenas Personal Trainers e Nutricionistas podem prescrever nutrição para o aluno.');
     const studentId = (f.student_id?.value || '').trim();
     const st = allProfilesList.find(u => String(u.id) === String(studentId));
     if (!st) return toast('Aluno não encontrado.');
@@ -7524,7 +7578,7 @@ const FORMS = {
   },
 
   'student-profile': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode editar dados do aluno.');
+    if (!canManageStudents()) return toast('Apenas Personal Trainers e Nutricionistas podem editar dados do aluno.');
     const studentId = f.student_id.value;
     const nome = (f.nome?.value || '').trim();
     const dia = +(f.dia?.value || 1), mes = +(f.mes?.value || 1), ano = +(f.ano?.value || 2000);
@@ -7606,7 +7660,7 @@ const FORMS = {
   },
 
   'student-measure': async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode registrar medidas do aluno.');
+    if (!canManageStudents()) return toast('Apenas Personal Trainers e Nutricionistas podem registrar medidas do aluno.');
     const studentId = f.student_id.value;
     const m = { id: uid(), user_id: studentId, data: f.data.value };
     ['peso', 'cintura', 'quadril', 'peito', 'braco', 'coxa', 'gordura'].forEach(k => { if (f[k].value !== '') m[k] = +f[k].value; });
@@ -7651,7 +7705,11 @@ const FORMS = {
   },
 
   workout: async f => {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode criar ou editar planos de treino.');
+    const targetUserId = f.target_user_id.value || currentUserId;
+    const isForStudent = Boolean(targetUserId && String(targetUserId) !== String(currentUserId));
+    if (isForStudent ? !canManageStudentWorkouts() : !canManageOwnWorkouts()) {
+      return toast('Você não tem permissão para criar ou editar planos de treino.');
+    }
     const exercicios = $$('.proto-row, .ex-row', f).map(r => {
       const grupo = (r.querySelector('[name="ex-grupo"]')?.value || '').trim();
       const nome = (r.querySelector('[name="ex-nome"]')?.value || '').trim();
@@ -7670,8 +7728,6 @@ const FORMS = {
       return toast('Selecione pelo menos um exercício cadastrado no banco de dados.');
     }
 
-    const targetUserId = f.target_user_id.value || currentUserId;
-    const isForStudent = Boolean(targetUserId && String(targetUserId) !== String(currentUserId));
     const data = { nome: f.nome.value.trim(), foco: f.foco.value.trim(), exercicios };
     const targetList = isForStudent ? (studentWorkoutsMap[String(targetUserId)] ||= []) : S.workouts;
     const existing = targetList.find(x => String(x.id) === String(f.wid.value));
@@ -7725,6 +7781,10 @@ const FORMS = {
 
 /* ---------- Eventos Globais ---------- */
 document.addEventListener('click', e => {
+  if (settingsDropdownOpen && !e.target.closest('.settings-menu-wrap')) {
+    settingsDropdownOpen = false;
+    syncSettingsDropdownUI();
+  }
   if (e.target.id === 'profile-card-dialog' && e.target.open) {
     e.target.close();
     return;
@@ -7919,7 +7979,7 @@ document.addEventListener('change', async e => {
 
   // 3. Switch booleano para habilitar/desabilitar Planilha de Treinos Esportivos do aluno
   if (e.target.matches('input[data-action="toggle-student-sport-plan"]')) {
-    if (getEffectiveRole() === 'user') return toast('Apenas o Personal Trainer pode alterar esta opção.');
+    if (!canManageStudentWorkouts()) return toast('Apenas o Personal Trainer pode alterar esta opção.');
     const studentId = e.target.dataset.id;
     const enabled = Boolean(e.target.checked);
     const st = allProfilesList.find(u => String(u.id) === String(studentId));
