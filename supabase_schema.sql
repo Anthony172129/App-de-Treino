@@ -1089,16 +1089,21 @@ as $$
   select public.has_role('admin');
 $$;
 
--- Permite que o aluno leia o nome do profissional (treinador) vinculado ao seu perfil
+-- Permite que o aluno leia o nome do profissional (treinador) vinculado ao seu perfil sem recursão RLS
+create or replace function public.get_my_trainer_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select trainer_id from public.profiles where id = auth.uid() limit 1;
+$$;
+
 drop policy if exists "profiles_select_my_trainer" on public.profiles;
 create policy "profiles_select_my_trainer" on public.profiles
 for select to authenticated
-using (
-  exists (
-    select 1 from public.profiles me
-    where me.id = auth.uid() and me.trainer_id = profiles.id
-  )
-);
+using (id = public.get_my_trainer_id());
 
 -- Atualiza policy do catálogo de alimentos (Admin ou Nutricionista)
 drop policy if exists "foods_catalog_manage_staff" on public.foods_catalog;

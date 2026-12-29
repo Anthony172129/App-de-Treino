@@ -1343,8 +1343,12 @@ async function fetchUserDataFromSupabase(userId, email) {
       saveLocalFoodsCatalog(foodsRes.data);
     }
 
+    const cachedLocal = email ? loadUserState(email) : null;
     const st = structuredClone(DEFAULT_STATE);
     const pf = profileRes.data;
+    if (!pf && cachedLocal?.profile) {
+      st.profile = { ...st.profile, ...cachedLocal.profile };
+    }
     if (pf) {
       const pfRoles = getUserRoles(pf);
       let trainerName = pf.notifications?.trainerName || '';
@@ -5289,10 +5293,9 @@ function render(animate = false) {
 
 function go() {
   const rawHash = location.hash.slice(1);
-  const realRole = S.profile.role || 'user';
 
   if (rawHash.startsWith('/admin')) {
-    if (realRole !== 'admin') {
+    if (!isRealAdmin()) {
       currentArea = 'app';
       route = 'inicio';
       location.hash = '#/app/inicio';
@@ -5869,10 +5872,11 @@ const ACTIONS = {
     commit('Foto de perfil removida');
   },
   'switch-to-admin-view': () => {
-    if (S.profile.role !== 'admin') {
+    if (!isRealAdmin()) {
       toast('Apenas usuários com função "admin" podem acessar /admin.');
       return;
     }
+    settingsDropdownOpen = false;
     currentArea = 'admin';
     adminRoute = 'users';
     location.hash = '#/admin/users';
