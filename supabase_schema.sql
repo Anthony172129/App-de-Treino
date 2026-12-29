@@ -1047,3 +1047,117 @@ with check (
 
 
 
+-- =========================================================================
+-- ATUALIZAÇÃO: Cargo Técnico ('coach') + Múltiplos Cargos Ilimitados (roles text[])
+-- =========================================================================
+alter table public.profiles
+  add column if not exists roles text[] not null default array['user']::text[];
+
+-- Backfill: sincroniza roles[] com a coluna role existente
+update public.profiles
+set roles = array[coalesce(nullif(role, ''), 'user')]
+where roles is null or array_length(roles, 1) is null;
+
+alter table public.profiles
+  drop constraint if exists profiles_role_check;
+
+alter table public.profiles
+  add constraint profiles_role_check
+  check (role in ('admin', 'trainer', 'coach', 'nutritionist', 'particular', 'user'));
+
+create or replace function public.has_role(target_role text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid()
+      and (p.role = target_role or target_role = any(coalesce(p.roles, array[p.role])))
+  );
+$$;
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.has_role('admin');
+$$;
+
+-- Permite que o aluno leia o nome do profissional (treinador) vinculado ao seu perfil
+drop policy if exists "profiles_select_my_trainer" on public.profiles;
+create policy "profiles_select_my_trainer" on public.profiles
+for select to authenticated
+using (
+  exists (
+    select 1 from public.profiles me
+    where me.id = auth.uid() and me.trainer_id = profiles.id
+  )
+);
+
+-- Atualiza policy do catálogo de alimentos (Admin ou Nutricionista)
+drop policy if exists "foods_catalog_manage_staff" on public.foods_catalog;
+create policy "foods_catalog_manage_staff" on public.foods_catalog
+for all to authenticated
+using (
+  public.has_role('admin') or public.has_role('nutritionist')
+)
+with check (
+  public.has_role('admin') or public.has_role('nutritionist')
+);
+
+-- Atualiza policies de treinos esportivos e turmas para o cargo Técnico ('coach') e Particular
+drop policy if exists "sport_workouts_manage_staff" on public.sport_workouts;
+create policy "sport_workouts_manage_staff" on public.sport_workouts
+for all to authenticated
+using (
+  public.has_role('admin')
+  or (public.has_role('coach') and (user_id = auth.uid() or trainer_id = auth.uid() or public.is_trainer_of(user_id)))
+  or (public.has_role('particular') and user_id = auth.uid())
+)
+with check (
+  public.has_role('admin')
+  or (public.has_role('coach') and (user_id = auth.uid() or trainer_id = auth.uid() or public.is_trainer_of(user_id)))
+  or (public.has_role('particular') and user_id = auth.uid())
+);
+
+drop policy if exists "training_classes_manage_coach" on public.training_classes;
+create policy "training_classes_manage_coach" on public.training_classes
+for all to authenticated
+using (
+  public.has_role('admin')
+  or (public.has_role('coach') and trainer_id = auth.uid())
+)
+with check (
+  public.has_role('admin')
+  or (public.has_role('coach') and trainer_id = auth.uid())
+);
+
+drop policy if exists "class_workouts_manage_coach" on public.class_workouts;
+create policy "class_workouts_manage_coach" on public.class_workouts
+for all to authenticated
+using (
+  public.has_role('admin')
+  or (public.has_role('coach') and trainer_id = auth.uid())
+)
+with check (
+  public.has_role('admin')
+  or (public.has_role('coach') and trainer_id = auth.uid())
+);
+
+drop policy if exists "workout_protocols_manage_staff" on public.workout_protocols;
+create policy "workout_protocols_manage_staff" on public.workout_protocols
+for all to authenticated
+using (
+  public.has_role('admin')
+  or ((public.has_role('trainer') or public.has_role('coach')) and trainer_id = auth.uid())
+)
+with check (
+  public.has_role('admin')
+  or ((public.has_role('trainer') or public.has_role('coach')) and trainer_id = auth.uid())
+);

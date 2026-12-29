@@ -49,55 +49,51 @@
 
   <!-- PAINEL ADMINISTRATIVO (/admin — Exclusivo para role === 'admin') -->
   <div class="app admin-shell" id="admin-shell" style="display:none">
+    <nav class="nav admin-nav" aria-label="Navegação administrativa">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg></span>Pulso</div>
+      <a href="#/admin/users" class="nav-link admin-nav-link" data-admin-route="users">
+        <svg viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg><span>Usuários</span>
+      </a>
+      <a href="#/admin/catalog" class="nav-link admin-nav-link" data-admin-route="catalog">
+        <svg viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg><span>Exercícios</span>
+      </a>
+      <a href="#/admin/sports" class="nav-link admin-nav-link" data-admin-route="sports">
+        <svg viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg><span>Esportes</span>
+      </a>
+      <a href="#/admin/foods" class="nav-link admin-nav-link" data-admin-route="foods">
+        <svg viewBox="0 0 24 24"><path d="M11 9H9V2H7v7H5V2H3v7c0 2.12 1.66 3.84 3.75 3.97V22h2.5v-9.03C11.34 12.84 13 11.12 13 9V2h-2v7zm5-3v8h2.5v8H21V2c-2.76 0-5 2.24-5 4z"/></svg><span>Alimentos</span>
+      </a>
+      <a href="#/admin/ai" class="nav-link admin-nav-link" data-admin-route="ai">
+        <svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg><span>IA</span>
+      </a>
+
+      <div class="settings-menu-wrap nav-more-wrap">
+        <button type="button" class="nav-link nav-more-btn" id="admin-settings-btn" data-action="open-admin-settings" aria-label="Mais opções" title="Mais" aria-haspopup="menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg><span>Mais</span>
+        </button>
+        <div class="settings-dropdown nav-more-dropdown" id="admin-settings-dropdown" role="menu" style="display:none"></div>
+      </div>
+    </nav>
+
     <main class="main">
       <header class="topbar">
         <div class="topbar-left">
           <p class="eyebrow">PAINEL ADMINISTRATIVO</p>
           <h1 id="admin-page-title">Gestão de Usuários e Funções</h1>
         </div>
-        <div class="topbar-right">
-          <div class="settings-menu-wrap">
-            <button type="button" class="settings-btn" id="admin-settings-btn" data-action="open-admin-settings" aria-label="Configurações" title="Configurações" aria-haspopup="menu" aria-expanded="false">
-              <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
-            </button>
-            <div class="settings-dropdown" id="admin-settings-dropdown" role="menu" style="display:none"></div>
-          </div>
-        </div>
+        <div class="topbar-right" id="admin-topbar-right"></div>
       </header>
-
-      <div class="admin-top-tabs" id="admin-top-tabs" role="tablist" aria-label="Abas do Painel Administrativo">
-        <a href="#/admin/users" class="top-tab admin-nav-link" data-admin-route="users">
-          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>
-          <span>Usuários</span>
-        </a>
-        <a href="#/admin/catalog" class="top-tab admin-nav-link" data-admin-route="catalog">
-          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg>
-          <span>Exercícios</span>
-        </a>
-        <a href="#/admin/sports" class="top-tab admin-nav-link" data-admin-route="sports">
-          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M19 5h-2V3H7v2H5c-1.1 0-2 .9-2 2v1c0 2.55 1.92 4.63 4.39 4.94A5.01 5.01 0 0 0 11 15.9V19H7v2h10v-2h-4v-3.1a5.01 5.01 0 0 0 3.61-2.96C19.08 12.63 21 10.55 21 8V7c0-1.1-.9-2-2-2zM5 8V7h2v3.82C5.84 10.4 5 9.3 5 8zm14 0c0 1.3-.84 2.4-2 2.82V7h2v1z"/></svg>
-          <span>Esportes</span>
-        </a>
-        <a href="#/admin/foods" class="top-tab admin-nav-link" data-admin-route="foods">
-          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M11 9H9V2H7v7H5V2H3v7c0 2.12 1.66 3.84 3.75 3.97V22h2.5v-9.03C11.34 12.84 13 11.12 13 9V2h-2v7zm5-3v8h2.5v8H21V2c-2.76 0-5 2.24-5 4z"/></svg>
-          <span>Alimentos</span>
-        </a>
-        <a href="#/admin/ai" class="top-tab admin-nav-link" data-admin-route="ai">
-          <svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"/></svg>
-          <span>IA</span>
-        </a>
-      </div>
 
       <section class="screen active" id="admin-screen-content"></section>
     </main>
   </div>
 
-  <!-- APLICATIVO PRINCIPAL (/app — Para 'user', 'particular', 'trainer', 'nutritionist' e 'admin' em modo visualização) -->
+  <!-- APLICATIVO PRINCIPAL (/app — Estrutura adaptada por cargo) -->
   <div class="app" id="app-shell" style="display:none">
     <nav class="nav" aria-label="Navegação principal">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg></span>Pulso</div>
       <a href="#/app/inicio" class="nav-link app-nav-link" id="nav-inicio" data-route="inicio">
-        <svg viewBox="0 0 24 24"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3z"/></svg><span>Metas</span>
+        <svg viewBox="0 0 24 24"><path d="M12 3l9 8h-3v9h-5v-6h-2v6H6v-9H3z"/></svg><span>Início</span>
       </a>
       <a href="#/app/treinos" class="nav-link app-nav-link" id="nav-treinos" data-route="treinos">
         <svg viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg><span>Treinos</span>
@@ -111,7 +107,7 @@
         <svg viewBox="0 0 24 24"><path d="M3 7h18v10H3zm3 0v4m3-4v2m3-2v4m3-4v2m3-2v4" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Medidas</span>
         <span class="nav-dot" id="dot-medidas" style="display:none" title="Medidas em branco"></span>
       </a>
-      <!-- Abas exclusivas para Personal Trainer ('trainer') e Nutricionista ('nutritionist') -->
+      <!-- Abas profissionais (exibidas conforme cargos ativos) -->
       <a href="#/app/protocolos" class="nav-link app-nav-link" id="nav-protocolos" data-route="protocolos" style="display:none">
         <svg viewBox="0 0 24 24"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm2 14H7v-2h7v2zm3-4H7v-2h10v2zm0-4H7V7h10v2z"/></svg><span>Protocolos</span>
       </a>
@@ -120,23 +116,25 @@
       </a>
 
       <div class="nav-user" id="nav-user"></div>
+
+      <div class="settings-menu-wrap nav-more-wrap">
+        <button type="button" class="nav-link nav-more-btn" id="topbar-settings-btn" data-action="open-settings" aria-label="Mais opções" title="Mais" aria-haspopup="menu" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg><span>Mais</span>
+        </button>
+        <div class="settings-dropdown nav-more-dropdown" id="app-settings-dropdown" role="menu" style="display:none"></div>
+      </div>
     </nav>
 
     <main class="main">
       <header class="topbar">
         <div class="topbar-left">
-          <div class="topbar-profile" id="topbar-profile" data-action="open-profile-card" title="Ver perfil do usuário"></div>
+          <div class="topbar-profile" id="topbar-profile" data-action="open-profile-card" title="Ver perfil"></div>
           <p class="eyebrow" id="today-label"></p>
-          <h1 id="page-title">Metas do dia</h1>
+          <h1 id="page-title">Início</h1>
         </div>
         <div class="topbar-right">
+          <div class="topbar-profile topbar-right-profile" id="topbar-right-profile" data-action="open-profile-card" title="Ver perfil do usuário" style="display:none"></div>
           <div class="topbar-score" id="topbar-score"></div>
-          <div class="settings-menu-wrap">
-            <button type="button" class="settings-btn" id="topbar-settings-btn" data-action="open-settings" aria-label="Configurações" title="Configurações" aria-haspopup="menu" aria-expanded="false">
-              <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
-            </button>
-            <div class="settings-dropdown" id="app-settings-dropdown" role="menu" style="display:none"></div>
-          </div>
         </div>
       </header>
 

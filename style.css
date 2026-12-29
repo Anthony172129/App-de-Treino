@@ -155,6 +155,51 @@ svg { display: block; }
 .settings-btn:hover { background: var(--surface-2); transform: rotate(25deg); }
 .settings-btn.active { background: var(--lime); color: var(--lime-ink); box-shadow: none; }
 
+.nav-more-wrap { width: 100%; position: relative; }
+.admin-nav .nav-more-wrap { margin-top: auto; }
+.nav-more-btn {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.nav-more-dropdown {
+  top: auto !important;
+  bottom: calc(100% + 10px);
+  left: 0;
+  right: auto;
+  width: min(260px, calc(100vw - 24px));
+}
+.topbar-right-profile {
+  margin-bottom: 0;
+  padding: 4px 10px 4px 4px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow);
+}
+.topbar-trainer-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 5px 12px 5px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: .82rem;
+  color: var(--muted);
+  width: fit-content;
+  max-width: 100%;
+}
+.topbar-trainer-badge b {
+  color: var(--text);
+  font-family: var(--font-display);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .settings-dropdown {
   position: absolute;
   top: calc(100% + 10px);
@@ -330,6 +375,30 @@ svg { display: block; }
 
 .goal { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 13px 0; }
 .goal + .goal { box-shadow: 0 -1px 0 var(--line); }
+.goal-btn {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 14px;
+  padding: 13px 10px;
+  margin-inline: -10px;
+  transition: background .18s ease, transform .15s ease;
+}
+.goal-btn:hover { background: var(--surface-2); }
+.goal-btn:active { transform: scale(.99); }
+.goal-btn + .goal-btn { box-shadow: 0 -1px 0 var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
+.goal-btn:hover + .goal-btn { box-shadow: none; }
+.goal-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: .74rem;
+  font-weight: 500;
+  margin-top: 2px;
+}
 .goal-icon { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; flex: none; }
 .goal-icon svg { width: 21px; height: 21px; fill: currentColor; }
 .goal-title { font-weight: 600; font-size: .94rem; }
@@ -797,6 +866,53 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
 .role-chip.user {
   background: hsl(78 82% 58% / .16);
   color: var(--lime);
+}
+.role-chip.coach {
+  background: hsl(268 82% 68% / .18);
+  color: hsl(268 82% 76%);
+  box-shadow: inset 0 0 0 1px hsl(268 82% 68% / .35);
+}
+.role-chip.nutritionist {
+  background: hsl(18 92% 63% / .18);
+  color: var(--food);
+  box-shadow: inset 0 0 0 1px hsl(18 92% 63% / .35);
+}
+.role-chip.particular {
+  background: hsl(156 68% 52% / .18);
+  color: hsl(156 68% 64%);
+  box-shadow: inset 0 0 0 1px hsl(156 68% 52% / .35);
+}
+
+.roles-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.role-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: .76rem;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  transition: background .15s, color .15s, box-shadow .15s;
+}
+.role-toggle-pill input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--lime);
+  cursor: pointer;
+}
+.role-toggle-pill:has(input:checked) {
+  background: color-mix(in oklab, var(--lime) 14%, var(--surface));
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--lime) 45%, transparent);
 }
 
 /* ---------- Top Tabs (Nutrição: Resumo | Hidratação | Alimentação) ---------- */
@@ -1356,12 +1472,9 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
   color: var(--muted);
 }
 
-/* ---------- Admin: Layout limpo (sem barra inferior/lateral) + Top Tabs ---------- */
-.admin-shell {
-  grid-template-columns: minmax(0, 1fr);
-}
+/* ---------- Admin: Barra Lateral (mesmo grid do .app) ---------- */
 .admin-shell .main {
-  padding-bottom: 36px;
+  padding-bottom: 84px;
 }
 .admin-top-tabs {
   display: grid;
@@ -1383,15 +1496,22 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
   .app { grid-template-columns: minmax(0, 1fr); }
   .nav {
     position: fixed; top: auto; bottom: 0; left: 0; right: 0; height: auto; z-index: 20;
-    flex-direction: row; justify-content: space-around; gap: 0;
+    flex-direction: row; justify-content: space-around; align-items: stretch; gap: 0;
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
     background: hsl(222 16% 8% / .92); backdrop-filter: blur(16px);
     box-shadow: 0 -1px 0 var(--line);
   }
   .brand, .nav-user { display: none; }
-  .nav-link { flex-direction: column; gap: 2px; padding: 7px 4px; font-size: .66rem; flex: 1; border-radius: 10px; }
+  .nav-link { flex-direction: column; gap: 2px; padding: 7px 4px; font-size: .66rem; flex: 1; border-radius: 10px; justify-content: center; }
   .nav-link.active { background: transparent; color: var(--lime); }
   .nav-link.active svg { transform: translateY(-1px); }
+  .nav-more-wrap { width: auto; flex: 1; margin-top: 0 !important; display: flex; }
+  .nav-more-btn { justify-content: center; text-align: center; }
+  .nav-more-dropdown {
+    left: auto;
+    right: 4px;
+    bottom: calc(100% + 12px);
+  }
   .nav-dot {
     position: absolute;
     top: 5px;
