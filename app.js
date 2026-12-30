@@ -3259,7 +3259,7 @@ function renderAlunos() {
 
       return `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <button type="button" class="btn ghost small" data-action="close-class-workouts">← Voltar para Meus Alunos</button>
+        <button type="button" class="btn ghost small" data-action="close-class-workouts">← Voltar para Início</button>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
           <button type="button" class="btn ghost small" data-action="edit-class" data-id="${esc(cls.id)}">${ICON.edit}<span>Editar Turma</span></button>
           <button type="button" class="btn danger small" data-action="del-class" data-id="${esc(cls.id)}">Excluir Turma</button>
@@ -3836,7 +3836,7 @@ function renderAlunos() {
 
       return `
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <button type="button" class="btn ghost small" data-action="close-student-editor">← Voltar para Meus Alunos</button>
+        <button type="button" class="btn ghost small" data-action="close-student-editor">← Voltar para Início</button>
         <div class="note" style="margin:0">Editando: <b style="color:var(--text)">${esc(stName)}</b></div>
       </div>
 
@@ -4090,6 +4090,11 @@ function renderInicio() {
     return pessoalPane;
   }
 
+  // Se um aluno ou turma estiver aberto para visualização/edição, renderiza diretamente em Início
+  if (editingClassWorkoutsId || editingStudentId) {
+    return renderAlunos();
+  }
+
   const myStudents = allProfilesList.filter(u =>
     isRealAdmin()
       ? getUserRoles(u).includes('user')
@@ -4110,6 +4115,7 @@ function renderInicio() {
   </div>` : '';
 
   const inviteBtnHtml = `<button type="button" class="btn body small" data-action="open-invite-modal">${ICON.link}<span>Convidar Aluno</span></button>`;
+  const refreshBtnHtml = `<button type="button" class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>`;
 
   const proTabs = [];
 
@@ -4117,11 +4123,6 @@ function renderInicio() {
   if (isPersonal) {
     const myPhysProtos = workoutProtocols.filter(p => isMyProtocol(p) && (p.tipo || 'fisico') !== 'esportivo');
     const withPhys = myStudents.filter(s => (studentWorkoutsMap[String(s.id)] || []).length > 0);
-    const pendingPhys = myStudents.filter(s => {
-      const wList = studentWorkoutsMap[String(s.id)] || [];
-      const mList = studentMeasuresMap[String(s.id)] || [];
-      return wList.length === 0 || mList.length === 0;
-    });
 
     const consultoriaPane = `
     ${proBillingAlert}
@@ -4130,8 +4131,8 @@ function renderInicio() {
         <h2>${ICON.users} Visão Geral da Consultoria</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${inviteBtnHtml}
-          <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Meus Alunos →</button>
           <button type="button" class="btn ghost small" data-action="go-nav-shortcut" data-id="protocolos">Protocolos →</button>
+          ${refreshBtnHtml}
         </div>
       </div>
       <div class="grid-3">
@@ -4142,26 +4143,36 @@ function renderInicio() {
     </div>
 
     <div class="card">
-      <h2>${ICON.dumbbellInline} Pendências de Alunos (${pendingPhys.length})</h2>
-      ${pendingPhys.length ? `
+      <div class="card-head">
+        <h2>${ICON.users} Meus Alunos (${myStudents.length})</h2>
+      </div>
+      ${myStudents.length ? `
         <div style="display:grid;gap:10px">
-          ${pendingPhys.map(s => {
-            const wCount = (studentWorkoutsMap[String(s.id)] || []).length;
-            const mCount = (studentMeasuresMap[String(s.id)] || []).length;
+          ${myStudents.map(s => {
+            const stWorkouts = studentWorkoutsMap[String(s.id)] || [];
+            const stMeasures = studentMeasuresMap[String(s.id)] || [];
+            const stSportWorkouts = studentSportWorkoutsMap[String(s.id)] || [];
+            const stSport = s.esporte || s.notifications?.esporte || '';
+            const missing = getStudentMissingInfo(s, stMeasures, stWorkouts, stSportWorkouts);
+            const pesoTxt = s.peso != null && s.peso !== '' ? `${s.peso} kg` : 'Peso —';
+            const altTxt = s.altura_m != null && s.altura_m !== '' ? `${s.altura_m} m` : 'Altura —';
             const tags = [
-              wCount === 0 ? 'Sem treino físico' : '',
-              mCount === 0 ? 'Sem medidas' : '',
+              stWorkouts.length === 0 ? 'Sem treino físico' : `${stWorkouts.length} ${stWorkouts.length === 1 ? 'treino' : 'treinos'}`,
+              stMeasures.length === 0 ? 'Sem medidas' : '',
             ].filter(Boolean).join(' · ');
             return `
             <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2);padding:12px 14px">
               <div>
-                <div class="t"><b>${esc(s.nome || 'Aluno')}</b></div>
-                <div class="m">${esc(tags || 'Acompanhamento em dia')}</div>
+                <div class="t"><b>${esc(s.nome || 'Aluno')}</b>${stSport ? ` <span class="role-chip" style="margin-left:6px">${esc(stSport)}</span>` : ''}</div>
+                <div class="m">${esc(tags)} · ${pesoTxt} · ${altTxt} · <b class="c-lime">${fmt(s.pontuacao || 0)} pts</b></div>
               </div>
-              <button type="button" class="btn primary small" data-action="open-student-from-home" data-id="${esc(s.id)}" data-section="${wCount === 0 ? 'treinos' : 'medidas'}">Abrir →</button>
+              <div style="display:flex;align-items:center;gap:8px">
+                ${missing.anyMissing ? '<span class="pending-dot" title="Existem dados, medidas ou treinos em branco"></span>' : ''}
+                <button type="button" class="btn primary small" data-action="open-student-from-home" data-id="${esc(s.id)}" data-section="dados">Abrir →</button>
+              </div>
             </div>`;
           }).join('')}
-        </div>` : '<p class="empty">Todos os seus alunos estão com fichas físicas e medidas cadastradas.</p>'}
+        </div>` : '<p class="empty">Nenhum aluno vinculado ainda. Clique em "Convidar Aluno" para enviar seu primeiro convite.</p>'}
     </div>`;
 
     proTabs.push({ id: 'consultoria', label: 'Consultoria', icon: ICON.users, pane: consultoriaPane });
@@ -4172,19 +4183,70 @@ function renderInicio() {
     const myClasses = trainerClasses.filter(c =>
       isRealAdmin() ? true : String(c.trainer_id) === String(currentUserId)
     );
+    const editingCls = editingClassId ? myClasses.find(c => String(c.id) === String(editingClassId)) : null;
+    const sortedSports = sortSports(sportsList);
     const mySportProtos = workoutProtocols.filter(p => isMyProtocol(p) && p.tipo === 'esportivo');
-    const withSport = myStudents.filter(s => (studentSportWorkoutsMap[String(s.id)] || []).length > 0);
-    const pendingSport = myStudents.filter(s => (studentSportWorkoutsMap[String(s.id)] || []).length === 0);
+
+    const newClassFormCard = showNewClassForm ? `
+    <div class="card">
+      <div class="card-head" style="margin-bottom:6px">
+        <h2>${ICON.users} ${editingCls ? 'Editar Turma' : 'Criar Turma'}</h2>
+        <button type="button" class="btn ghost small" data-action="toggle-new-class-form">Fechar</button>
+      </div>
+      <form class="form" data-form="trainer-save-class">
+        <input type="hidden" name="class_id" value="${esc(editingCls?.id || '')}" />
+        <div class="row-2">
+          <label class="field">
+            <span>Nome da turma *</span>
+            <input name="nome" type="text" required value="${esc(editingCls?.nome || '')}" placeholder="Ex.: Futsal Sub-17" />
+          </label>
+          <label class="field">
+            <span>Esporte / Modalidade</span>
+            <select name="esporte">
+              <option value="">— Selecione o esporte (opcional) —</option>
+              ${sortedSports.map(sp => `<option value="${esc(sp.nome)}" ${editingCls?.esporte === sp.nome ? 'selected' : ''}>${esc(sp.nome)}</option>`).join('')}
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Descrição / Horário (opcional)</span>
+          <input name="descricao" type="text" value="${esc(editingCls?.descricao || '')}" placeholder="Ex.: Segundas e Quartas às 19h" />
+        </label>
+        <div class="field">
+          <span>Selecione os alunos da turma (${myStudents.length} disponíveis):</span>
+          ${myStudents.length ? `
+            <div class="student-check-grid">
+              ${myStudents.map(st => {
+                const checked = (editingCls?.member_ids || []).includes(String(st.id));
+                return `
+                <label class="student-check-item">
+                  <input type="checkbox" name="members" value="${esc(st.id)}" ${checked ? 'checked' : ''} />
+                  <div style="min-width:0">
+                    <div style="font-weight:600;font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(st.nome || 'Aluno')}</div>
+                    <div class="m" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(st.email || '')}</div>
+                  </div>
+                </label>`;
+              }).join('')}
+            </div>` : '<p class="empty" style="padding:8px 0">Convide atletas primeiro para poder adicioná-los a uma turma.</p>'}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="btn primary">${ICON.check}<span>${editingCls ? 'Salvar alterações da turma' : 'Criar Turma'}</span></button>
+          <button type="button" class="btn ghost" data-action="toggle-new-class-form">Cancelar</button>
+        </div>
+      </form>
+    </div>` : '';
 
     const tecnicoPane = `
     ${proBillingAlert}
+    ${newClassFormCard}
     <div class="card">
       <div class="card-head">
         <h2>${ICON.trophy} Gestão Esportiva & Turmas</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${inviteBtnHtml}
-          <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Turmas & Atletas →</button>
+          <button type="button" class="btn primary small" data-action="toggle-new-class-form">${ICON.users}<span>${showNewClassForm ? 'Fechar turma' : 'Criar Turma'}</span></button>
           <button type="button" class="btn ghost small" data-action="go-nav-shortcut" data-id="protocolos">Protocolos →</button>
+          ${refreshBtnHtml}
         </div>
       </div>
       <div class="grid-3">
@@ -4213,18 +4275,22 @@ function renderInicio() {
     </div>
 
     <div class="card">
-      <h2>${ICON.trophy} Atletas sem Treino Esportivo (${pendingSport.length})</h2>
-      ${pendingSport.length ? `
+      <h2>${ICON.trophy} Meus Atletas (${myStudents.length})</h2>
+      ${myStudents.length ? `
         <div style="display:grid;gap:10px">
-          ${pendingSport.map(s => `
+          ${myStudents.map(s => {
+            const spList = studentSportWorkoutsMap[String(s.id)] || [];
+            const stSport = s.esporte || s.notifications?.esporte || '';
+            return `
             <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2);padding:12px 14px">
               <div>
-                <div class="t"><b>${esc(s.nome || 'Atleta')}</b></div>
-                <div class="m">${esc(s.esporte || s.notifications?.esporte || 'Esporte não definido')} · ${withSport.includes(s) ? 'Com treino' : 'Sem treino esportivo'}</div>
+                <div class="t"><b>${esc(s.nome || 'Atleta')}</b>${stSport ? ` <span class="role-chip coach" style="margin-left:6px">${esc(stSport)}</span>` : ''}</div>
+                <div class="m">${spList.length ? `${spList.length} ${spList.length === 1 ? 'treino esportivo' : 'treinos esportivos'}` : 'Sem treino esportivo'} · <b class="c-lime">${fmt(s.pontuacao || 0)} pts</b></div>
               </div>
-              <button type="button" class="btn primary small" data-action="open-student-from-home" data-id="${esc(s.id)}" data-section="treinos">Prescrever →</button>
-            </div>`).join('')}
-        </div>` : '<p class="empty">Todos os seus atletas possuem treinos esportivos ativos.</p>'}
+              <button type="button" class="btn primary small" data-action="open-student-from-home" data-id="${esc(s.id)}" data-section="dados">Abrir →</button>
+            </div>`;
+          }).join('')}
+        </div>` : '<p class="empty">Nenhum atleta vinculado ainda. Clique em "Convidar Aluno" para enviar seu primeiro convite.</p>'}
     </div>`;
 
     proTabs.push({ id: 'treinos', label: 'Treinos', icon: ICON.trophy, pane: tecnicoPane });
@@ -4237,7 +4303,6 @@ function renderInicio() {
       return Boolean((mp.prescricao && String(mp.prescricao).trim()) || (Array.isArray(mp.refeicoes) && mp.refeicoes.length));
     };
     const withDiet = myStudents.filter(hasDiet);
-    const pendingDiet = myStudents.filter(s => !hasDiet(s));
     const withWaterGoal = myStudents.filter(s => Number(s.water_goal_custom || s.notifications?.waterGoalCustom) > 0);
 
     const dietasPane = `
@@ -4247,7 +4312,7 @@ function renderInicio() {
         <h2>${ICON.fireInline} Acompanhamento Nutricional</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${inviteBtnHtml}
-          <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Meus Clientes →</button>
+          ${refreshBtnHtml}
         </div>
       </div>
       <div class="grid-3">
@@ -4258,18 +4323,21 @@ function renderInicio() {
     </div>
 
     <div class="card">
-      <h2>${ICON.dropInline} Aguardando Plano Alimentar (${pendingDiet.length})</h2>
-      ${pendingDiet.length ? `
+      <h2>${ICON.dropInline} Meus Clientes (${myStudents.length})</h2>
+      ${myStudents.length ? `
         <div style="display:grid;gap:10px">
-          ${pendingDiet.map(s => `
+          ${myStudents.map(s => {
+            const activeDiet = hasDiet(s);
+            return `
             <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2);padding:12px 14px">
               <div>
                 <div class="t"><b>${esc(s.nome || 'Cliente')}</b></div>
-                <div class="m">${s.peso ? `${s.peso} kg` : 'Peso não informado'} · Sem dieta prescrita</div>
+                <div class="m">${s.peso ? `${s.peso} kg` : 'Peso não informado'} · ${activeDiet ? 'Dieta ativa' : 'Sem dieta prescrita'}</div>
               </div>
-              <button type="button" class="btn food small" data-action="open-student-from-home" data-id="${esc(s.id)}" data-section="dieta">Prescrever →</button>
-            </div>`).join('')}
-        </div>` : '<p class="empty">Todos os seus clientes já possuem plano alimentar prescrito.</p>'}
+              <button type="button" class="btn primary small" data-action="open-student-from-home" data-id="${esc(s.id)}" data-section="dados">Abrir →</button>
+            </div>`;
+          }).join('')}
+        </div>` : '<p class="empty">Nenhum cliente vinculado ainda. Clique em "Convidar Aluno" para enviar seu primeiro convite.</p>'}
     </div>`;
 
     proTabs.push({ id: 'dietas', label: 'Dietas', icon: ICON.fireInline, pane: dietasPane });
@@ -5801,7 +5869,6 @@ const RENDER = {
   nutricao: renderNutricao,
   medidas: renderMedidas,
   protocolos: renderProtocolos,
-  alunos: renderAlunos,
   configuracoes: renderConfiguracoes,
 };
 
@@ -5838,12 +5905,6 @@ function render(animate = false) {
     toast('Acesso restrito a Personal Trainers e Técnicos.');
   }
 
-  if (currentArea === 'app' && route === 'alunos' && !canManageStudents(effRoles)) {
-    route = 'inicio';
-    location.hash = '#/app/inicio';
-    toast('Acesso restrito a profissionais com gestão de alunos.');
-  }
-
   $('#auth-gate').style.display = 'none';
 
   // Visão 1: PAINEL ADMINISTRATIVO (/admin — agora com barra lateral)
@@ -5868,11 +5929,9 @@ function render(animate = false) {
   $('#admin-shell').style.display = 'none';
   $('#app-shell').style.display = '';
 
-  // Protocolos: Personal ('trainer') ou Técnico ('coach'); Meus Alunos: Personal, Técnico ou Nutricionista
+  // Protocolos: Personal ('trainer') ou Técnico ('coach')
   const navProtocolos = $('#nav-protocolos');
   if (navProtocolos) navProtocolos.style.display = canAccessProtocols(effRoles) ? '' : 'none';
-  const navAlunos = $('#nav-alunos');
-  if (navAlunos) navAlunos.style.display = canManageStudents(effRoles) ? '' : 'none';
 
   const topProfile = $('#topbar-profile');
   const topRightProfile = $('#topbar-right-profile');
@@ -5961,16 +6020,18 @@ function go() {
   } else {
     currentArea = 'app';
     let sub = rawHash.replace(/^\/?app\/?/, '').replace(/^\/+/, '') || 'inicio';
-    // Redireciona rotas antigas agua/calorias para a área unificada nutricao
+    // Redireciona rotas antigas agua/calorias para a área unificada nutricao e alunos para inicio
     if (sub === 'agua' || sub === 'calorias') {
       nutriTab = sub;
       sub = 'nutricao';
     } else if (sub === 'nutricao' && route !== 'nutricao') {
       nutriTab = 'resumo';
+    } else if (sub === 'alunos') {
+      sub = 'inicio';
     }
     const nextRoute = RENDER[sub] ? sub : 'inicio';
-    // Ao sair da aba Meus Alunos para qualquer outra, fecha todas as janelas abertas de alunos/turmas
-    if (route === 'alunos' && nextRoute !== 'alunos') {
+    // Ao sair da aba Início para qualquer outra, fecha todas as janelas abertas de alunos/turmas
+    if (route === 'inicio' && nextRoute !== 'inicio') {
       resetAlunosViewState();
     }
     if (nextRoute !== 'configuracoes') {
@@ -6177,6 +6238,7 @@ const ACTIONS = {
   'go-nav-shortcut': id => {
     settingsDropdownOpen = false;
     const target = RENDER[id] ? id : 'inicio';
+    if (route === 'inicio' && target !== 'inicio') resetAlunosViewState();
     route = target;
     location.hash = `#/app/${target}`;
     render(true);
@@ -6189,8 +6251,8 @@ const ACTIONS = {
     editingStudentId = String(id);
     editingStudentSection = sec;
     studentTrainingTab = canManagePhysicalStudentWorkouts() ? 'fisico' : 'esportivo';
-    route = 'alunos';
-    location.hash = '#/app/alunos';
+    route = 'inicio';
+    location.hash = '#/app/inicio';
     render(true);
     window.scrollTo({ top: 0 });
   },
@@ -6204,8 +6266,8 @@ const ACTIONS = {
     classTabMenuOpen = false;
     const tabs = getClassTabs(id);
     selectedClassWorkoutId = tabs[0] ? String(tabs[0].id) : '';
-    route = 'alunos';
-    location.hash = '#/app/alunos';
+    route = 'inicio';
+    location.hash = '#/app/inicio';
     render(true);
     window.scrollTo({ top: 0 });
   },
@@ -6218,6 +6280,7 @@ const ACTIONS = {
         await fetchAllProfilesForAdminOrTrainer();
       }
     }
+    resetAlunosViewState();
     settingsDropdownOpen = false;
     currentArea = 'app';
     route = 'inicio';
@@ -6231,9 +6294,10 @@ const ACTIONS = {
     if (!isRealAdmin()) return;
     adminPreviewRole = adminPreviewRole === 'trainer' ? 'user' : 'trainer';
     adminPreviewRoles = [adminPreviewRole];
+    resetAlunosViewState();
     if (canManageStudents(adminPreviewRoles)) {
       await fetchAllProfilesForAdminOrTrainer();
-    } else if (route === 'alunos' || route === 'protocolos') {
+    } else if (route === 'protocolos') {
       route = 'inicio';
       location.hash = '#/app/inicio';
     }
