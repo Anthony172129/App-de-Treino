@@ -307,7 +307,6 @@ let editingStudentId = null;      // aluno selecionado na visão do Personal (Me
 let editingStudentSection = 'dados'; // 'dados' | 'medidas' | 'treinos' (sempre abre em Dados)
 let studentTrainingTab = 'resumo'; // 'resumo' | 'fisico' | 'esportivo'
 let myTrainingTab = 'resumo';      // 'resumo' | 'fisico' | 'esportivo' (visão do Aluno quando habilitado)
-let showNewStudentForm = false;   // controla abertura do formulário "Registrar Novo Aluno"
 let showNewClassForm = false;     // controla abertura do formulário "Criar Turma"
 let editingClassId = null;        // turma em edição na visão do Personal
 let editingSportId = null;        // esporte em edição no /admin/sports
@@ -346,7 +345,6 @@ function resetAlunosViewState() {
   editingClassWorkoutsId = null;
   classStudentsExpanded = false;
   classTabMenuOpen = false;
-  showNewStudentForm = false;
   showNewClassForm = false;
   editingClassId = null;
 }
@@ -3865,37 +3863,6 @@ function renderAlunos() {
   const editingCls = editingClassId ? myClasses.find(c => String(c.id) === String(editingClassId)) : null;
   const sortedSports = sortSports(sportsList);
 
-  const newStudentFormCard = showNewStudentForm ? `
-  <div class="card">
-    <div class="card-head" style="margin-bottom:6px">
-      <div>
-        <h2>${ICON.plus} Registrar Novo Aluno</h2>
-        <p class="sub" style="margin-bottom:0">Crie a conta do seu aluno definindo o Gmail e a senha inicial. A conta será criada automaticamente como <b>Aluno</b> e vinculada a você.</p>
-      </div>
-      <button type="button" class="btn ghost small" data-action="toggle-new-student-form">Fechar</button>
-    </div>
-    <form class="form" data-form="trainer-create-student">
-      <div class="row">
-        <label class="field">
-          <span>Nome completo do aluno *</span>
-          <input name="nome" type="text" required placeholder="Ex.: Gabriel Souza" />
-        </label>
-        <label class="field">
-          <span>Gmail do aluno *</span>
-          <input name="email" type="email" required placeholder="aluno@gmail.com" />
-        </label>
-        <label class="field">
-          <span>Senha inicial * (mín. 6)</span>
-          <input name="senha" type="password" minlength="6" required placeholder="Defina a senha" />
-        </label>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="submit" class="btn primary">${ICON.plus}<span>Cadastrar aluno</span></button>
-        <button type="button" class="btn ghost" data-action="toggle-new-student-form">Cancelar</button>
-      </div>
-    </form>
-  </div>` : '';
-
   const newClassFormCard = showNewClassForm ? `
   <div class="card">
     <div class="card-head" style="margin-bottom:6px">
@@ -3939,7 +3906,7 @@ function renderAlunos() {
                 </div>
               </label>`;
             }).join('')}
-          </div>` : '<p class="empty" style="padding:8px 0">Cadastre alunos primeiro para poder adicioná-los a uma turma.</p>'}
+          </div>` : '<p class="empty" style="padding:8px 0">Convide alunos primeiro para poder adicioná-los a uma turma.</p>'}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="submit" class="btn primary">${ICON.check}<span>${editingCls ? 'Salvar alterações da turma' : 'Criar Turma'}</span></button>
@@ -3980,7 +3947,6 @@ function renderAlunos() {
     'Permissões',
   ].join(', ');
   return `
-  ${newStudentFormCard}
   ${allowClasses ? newClassFormCard : ''}
   ${allowClasses ? classesListCard : ''}
 
@@ -3991,7 +3957,6 @@ function renderAlunos() {
         <p class="sub">Clique em <b>Editar</b> para gerenciar ${managedAreas} de cada aluno.</p>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button type="button" class="btn primary small" data-action="toggle-new-student-form">${ICON.plus}<span>${showNewStudentForm ? 'Fechar cadastro' : 'Registrar Novo Aluno'}</span></button>
         ${allowClasses ? `<button type="button" class="btn body small" data-action="toggle-new-class-form">${ICON.users}<span>${showNewClassForm ? 'Fechar turma' : 'Criar Turma'}</span></button>` : ''}
         <button type="button" class="btn ghost small" data-action="refresh-admin-data">${ICON.refresh}<span>Atualizar</span></button>
       </div>
@@ -4019,7 +3984,7 @@ function renderAlunos() {
             </div>
           </div>`;
         }).join('')}
-      </div>` : '<p class="empty">Você ainda não cadastrou nenhum aluno. Clique em "Registrar Novo Aluno" para cadastrar o primeiro.</p>'}
+      </div>` : '<p class="empty">Nenhum aluno vinculado ainda. Envie um link de convite na aba Início para convidar seu primeiro aluno.</p>'}
   </div>`;
 }
 
@@ -6404,22 +6369,15 @@ const ACTIONS = {
     S.profile.waterGoalCustom = null;
     commit('Meta de água restaurada para o cálculo automático');
   },
-  'toggle-new-student-form': () => {
-    showNewStudentForm = !showNewStudentForm;
-    if (showNewStudentForm) { showNewClassForm = false; editingClassId = null; }
-    render();
-  },
   'toggle-new-class-form': () => {
     showNewClassForm = !showNewClassForm;
-    if (showNewClassForm) showNewStudentForm = false;
-    else editingClassId = null;
+    if (!showNewClassForm) editingClassId = null;
     render();
   },
   'edit-class': id => {
     editingClassWorkoutsId = null;
     editingClassId = String(id);
     showNewClassForm = true;
-    showNewStudentForm = false;
     render();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   },
@@ -8056,34 +8014,6 @@ const FORMS = {
     location.hash = '#/app/inicio';
     render(true);
     toast(`Simulando: ${formatRolesLabels(adminPreviewRoles)}`);
-  },
-
-  'trainer-create-student': async f => {
-    if (!canManageStudents() && !isRealAdmin()) {
-      return toast('Apenas Personal Trainers, Técnicos e Nutricionistas podem registrar novos alunos.');
-    }
-    const nome = f.nome.value.trim();
-    const email = f.email.value.trim().toLowerCase();
-    const senha = f.senha.value;
-
-    if (!isValidEmail(email)) return toast('Informe um Gmail válido para o aluno.');
-    if (senha.length < 6) return toast('A senha do aluno deve ter no mínimo 6 caracteres.');
-
-    try {
-      await adminCreateNewAccount({
-        email,
-        password: senha,
-        nome,
-        role: 'user',
-        trainerId: currentUserId,
-      });
-      f.reset();
-      showNewStudentForm = false;
-      render();
-      toast(`Aluno ${nome} registrado e vinculado a você`);
-    } catch (err) {
-      toast('Erro ao registrar aluno: ' + (err.message || 'verifique os dados'));
-    }
   },
 
   'admin-catalog': async f => {
