@@ -67,6 +67,14 @@ const DEFAULT_STATE = {
     roles: ['user'], // múltiplos cargos ilimitados
     trainer_id: null,
     trainerName: '',
+    trainerPixKey: '',
+    trainerPixKeyType: 'aleatoria',
+    phone: '',
+    pixKey: '',
+    pixKeyType: 'aleatoria',
+    planDueDate: '',
+    planAmount: null,
+    proPlanStatus: 'trial',
     nascimento: null,
     sexo: '',
     idade: null,
@@ -244,6 +252,9 @@ const ICON = {
   moreVert: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>',
   edit: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1.003 1.003 0 0 0 0-1.42l-2.34-2.34a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.82z"/></svg>',
   shield: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></svg>',
+  wallet: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M21 7H5a2 2 0 0 1 0-4h14v2H5v14h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zm-3 8a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>',
+  link: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>',
+  whatsapp: '<svg class="ic-mono" viewBox="0 0 24 24"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2zm5.81 14.07c-.24.68-1.41 1.3-1.96 1.38-.51.08-1.16.11-1.88-.12-.44-.14-1-.33-1.71-.64-3.01-1.3-4.97-4.33-5.12-4.53-.15-.2-1.22-1.63-1.22-3.11 0-1.48.77-2.21 1.05-2.51.28-.3.6-.38.8-.38h.58c.19 0 .44-.07.68.52.25.61.85 2.09.92 2.24.08.15.13.33.03.53-.1.2-.15.33-.3.5-.15.18-.32.4-.45.53-.15.15-.31.31-.13.61.18.3.79 1.3 1.69 2.11 1.16 1.04 2.14 1.36 2.44 1.51.3.15.48.13.66-.08.18-.2.75-.88.95-1.18.2-.3.4-.25.68-.15.28.1 1.76.83 2.06.98.3.15.5.23.58.35.07.13.07.73-.17 1.41z"/></svg>',
 };
 
 /* ---------- Cálculo de Idade por Dia, Mês e Ano ---------- */
@@ -894,6 +905,218 @@ const isMyProtocol = p => Boolean(p && p.trainer_id && currentUserId && String(p
 let inicioProTab = null;
 let activeInicioProTabs = [];
 
+/* ---------- Convites Únicos (24h, Uso Único) & Cobrança / PIX ---------- */
+const INVITES_CACHE_KEY = 'fitpulso.invites.v1';
+const PIX_KEY_TYPES = {
+  cpf: 'CPF',
+  cnpj: 'CNPJ',
+  email: 'E-mail',
+  telefone: 'Telefone',
+  aleatoria: 'Chave aleatória',
+};
+
+function loadLocalInvites() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(INVITES_CACHE_KEY) || '[]');
+    const nowMs = Date.now();
+    const valid = Array.isArray(raw) ? raw.filter(i => i && !i.used_at && Number(i.expires_at_ms || 0) > nowMs) : [];
+    localStorage.setItem(INVITES_CACHE_KEY, JSON.stringify(valid));
+    return valid;
+  } catch (e) { return []; }
+}
+function saveLocalInvites(list) {
+  try { localStorage.setItem(INVITES_CACHE_KEY, JSON.stringify(list || [])); } catch (e) { /* ignora */ }
+}
+
+function randomCode(len, alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789') {
+  let out = '';
+  for (let i = 0; i < len; i++) out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  return out;
+}
+
+function buildInviteUrl(token) {
+  try {
+    const base = `${location.origin}${location.pathname}`;
+    return `${base}#/convite?token=${encodeURIComponent(token)}`;
+  } catch (e) {
+    return `#/convite?token=${encodeURIComponent(token)}`;
+  }
+}
+
+async function generateUniqueInvite() {
+  const token = randomCode(14, 'abcdefghjkmnpqrstuvwxyz23456789');
+  const verificationKey = `PULSO-${randomCode(4)}`;
+  const expiresAtMs = Date.now() + 24 * 60 * 60 * 1000;
+  const expiresAtIso = new Date(expiresAtMs).toISOString();
+  const trainerName = S.profile.nome || currentUserEmail || 'Seu Profissional';
+
+  if (sb && currentUserId && String(currentUserId).length > 10) {
+    try {
+      await sb.from('invite_tokens').delete().lt('expires_at', new Date().toISOString());
+      await sb.from('invite_tokens').insert({
+        token,
+        verification_key: verificationKey,
+        trainer_id: currentUserId,
+        trainer_name: trainerName,
+        expires_at: expiresAtIso,
+      });
+    } catch (e) { /* fallback local */ }
+  }
+
+  const inv = {
+    token,
+    verification_key: verificationKey,
+    trainer_id: currentUserId,
+    trainer_name: trainerName,
+    expires_at: expiresAtIso,
+    expires_at_ms: expiresAtMs,
+    used_at: null,
+  };
+  const existing = loadLocalInvites();
+  saveLocalInvites([inv, ...existing]);
+  return { ...inv, url: buildInviteUrl(token) };
+}
+
+async function openInviteStudentDialog() {
+  if (!canManageStudents()) return toast('Apenas profissionais podem gerar links de convite.');
+  const dlg = $('#invite-student-dialog');
+  const body = $('#invite-student-dialog-body');
+  if (!dlg || !body) return;
+
+  body.innerHTML = '<p class="note" style="margin:0">Gerando link e chave única válida por 24 horas...</p>';
+  if (!dlg.open) dlg.showModal();
+
+  const inv = await generateUniqueInvite();
+  const waMessage = `Olá! Te convidei para o Pulso.\n\nAcesse o link para fazer seu cadastro:\n${inv.url}\n\nChave de verificação única (válida por 24h):\n${inv.verification_key}`;
+  const waHref = `https://wa.me/?text=${encodeURIComponent(waMessage)}`;
+
+  body.innerHTML = `
+    <div>
+      <h2 style="margin:0">${ICON.link} Convidar Aluno</h2>
+      <p class="note" style="margin:4px 0 0">Este convite é de <b>uso único</b> e expira automaticamente em <b>24 horas</b>.</p>
+    </div>
+
+    <div class="invite-key-box">
+      <div class="eyebrow" style="margin:0;text-align:center">Chave de verificação única</div>
+      <div class="invite-key-code">${esc(inv.verification_key)}</div>
+      <button type="button" class="btn ghost small" data-action="copy-text" data-id="${esc(inv.verification_key)}" style="width:100%;justify-content:center">Copiar chave</button>
+    </div>
+
+    <label class="field">
+      <span>Link de convite</span>
+      <div style="display:flex;gap:8px">
+        <input type="text" readonly value="${esc(inv.url)}" style="font-size:.82rem" />
+        <button type="button" class="btn ghost small" data-action="copy-text" data-id="${esc(inv.url)}" style="flex:none">Copiar</button>
+      </div>
+    </label>
+
+    <a href="${esc(waHref)}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp" style="text-decoration:none;justify-content:center">
+      ${ICON.whatsapp}<span>Chamar no WhatsApp</span>
+    </a>`;
+}
+
+function setAuthMode(mode = 'login', inviteMeta = null) {
+  const loginP = $('#auth-panel-login');
+  const proP = $('#auth-panel-pro');
+  const invP = $('#auth-panel-invite');
+  if (!loginP || !proP || !invP) return;
+  loginP.style.display = mode === 'login' ? '' : 'none';
+  proP.style.display = mode === 'pro' ? '' : 'none';
+  invP.style.display = mode === 'invite' ? '' : 'none';
+
+  const errs = ['#login-error', '#pro-signup-error', '#invite-signup-error'];
+  errs.forEach(s => { const el = $(s); if (el) el.textContent = ''; });
+
+  if (mode === 'invite') {
+    const banner = $('#invite-trainer-banner');
+    const tokInput = $('#inv-token-input');
+    if (inviteMeta?.token && tokInput) tokInput.value = inviteMeta.token;
+    if (banner) {
+      banner.textContent = inviteMeta?.trainer_name
+        ? `Convite de ${inviteMeta.trainer_name} · Informe a chave única para concluir.`
+        : 'Informe a chave única enviada pelo seu profissional.';
+    }
+  }
+}
+
+function extractInviteTokenFromUrl() {
+  try {
+    const searchParams = new URLSearchParams(location.search || '');
+    if (searchParams.get('invite')) return searchParams.get('invite').trim();
+    if (searchParams.get('token')) return searchParams.get('token').trim();
+    const h = String(location.hash || '');
+    const qIdx = h.indexOf('?');
+    if (qIdx >= 0) {
+      const hp = new URLSearchParams(h.slice(qIdx + 1));
+      if (hp.get('token')) return hp.get('token').trim();
+      if (hp.get('invite')) return hp.get('invite').trim();
+    }
+  } catch (e) { /* ignora */ }
+  return '';
+}
+
+async function checkIncomingInviteUrl() {
+  const token = extractInviteTokenFromUrl();
+  if (!token) return false;
+  let meta = { token, trainer_name: '' };
+
+  if (sb) {
+    try {
+      const { data } = await sb.rpc('validate_invite', { p_token: token, p_key: null });
+      if (data && data.valid) {
+        meta.trainer_name = data.trainer_name || '';
+      } else if (data && data.error) {
+        setAuthMode('invite', meta);
+        const errEl = $('#invite-signup-error');
+        if (errEl) errEl.textContent = data.error;
+        return true;
+      }
+    } catch (e) { /* fallback local */ }
+  }
+  if (!meta.trainer_name) {
+    const localInv = loadLocalInvites().find(i => i.token === token);
+    if (localInv) meta.trainer_name = localInv.trainer_name || '';
+  }
+  setAuthMode('invite', meta);
+  return true;
+}
+
+function getDaysUntilDue(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}/.test(String(dateStr))) return null;
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  const due = new Date(y, m - 1, d);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((due.getTime() - today.getTime()) / (24 * 60 * 60 * 1000));
+}
+
+function addDaysToDateStr(baseDateStr, days = 30) {
+  let base;
+  if (baseDateStr && /^\d{4}-\d{2}-\d{2}/.test(String(baseDateStr))) {
+    const [y, m, d] = String(baseDateStr).slice(0, 10).split('-').map(Number);
+    base = new Date(y, m - 1, d);
+    const today = new Date();
+    const todayFloor = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if (base < todayFloor) base = todayFloor;
+  } else {
+    base = new Date();
+  }
+  base.setDate(base.getDate() + days);
+  return `${base.getFullYear()}-${pad(base.getMonth() + 1)}-${pad(base.getDate())}`;
+}
+
+function formatDateBR(dateStr) {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}/.test(String(dateStr))) return 'Não definido';
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function formatCurrencyBR(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  return `R$ ${n.toFixed(2).replace('.', ',')}`;
+}
+
 function sortSports(list) {
   return [...(list || [])].sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' }));
 }
@@ -1250,6 +1473,12 @@ async function syncProfileToSupabase() {
       notifications: {
         ...(S.notifications || {}),
         roles: pRoles,
+        phone: p.phone || '',
+        pixKey: p.pixKey || '',
+        pixKeyType: p.pixKeyType || 'aleatoria',
+        planDueDate: p.planDueDate || '',
+        planAmount: p.planAmount ?? null,
+        proPlanStatus: p.proPlanStatus || 'trial',
         avatarUrl: p.avatarUrl || '',
         esporte: p.esporte || '',
         sportPlanEnabled: Boolean(p.sportPlanEnabled),
@@ -1276,6 +1505,13 @@ async function syncProfileToSupabase() {
 
     const { error } = await sb.from('profiles').upsert({
       ...basePayload,
+      roles: pRoles,
+      phone: p.phone || '',
+      pix_key: p.pixKey || '',
+      pix_key_type: p.pixKeyType || 'aleatoria',
+      plan_due_date: p.planDueDate || null,
+      plan_amount: p.planAmount != null && p.planAmount !== '' ? Number(p.planAmount) : null,
+      pro_plan_status: p.proPlanStatus || 'trial',
       avatar_url: p.avatarUrl || '',
       esporte: p.esporte || '',
       sport_plan_enabled: Boolean(p.sportPlanEnabled),
@@ -1358,11 +1594,24 @@ async function fetchUserDataFromSupabase(userId, email) {
     if (pf) {
       const pfRoles = getUserRoles(pf);
       let trainerName = pf.notifications?.trainerName || '';
+      let trainerPixKey = pf.notifications?.trainerPixKey || '';
+      let trainerPixKeyType = pf.notifications?.trainerPixKeyType || 'aleatoria';
       if (pf.trainer_id) {
         try {
-          const { data: trRow } = await sb.from('profiles').select('id, nome, email').eq('id', pf.trainer_id).maybeSingle();
-          if (trRow) trainerName = trRow.nome || trRow.email || trainerName;
-        } catch (e) { /* ignora se RLS ainda não foi atualizada */ }
+          const { data: billingData } = await sb.rpc('get_my_trainer_billing');
+          if (billingData && billingData.trainer_id) {
+            trainerName = billingData.trainer_name || trainerName;
+            trainerPixKey = billingData.pix_key || trainerPixKey;
+            trainerPixKeyType = billingData.pix_key_type || trainerPixKeyType;
+          } else {
+            const { data: trRow } = await sb.from('profiles').select('id, nome, email, pix_key, pix_key_type').eq('id', pf.trainer_id).maybeSingle();
+            if (trRow) {
+              trainerName = trRow.nome || trRow.email || trainerName;
+              trainerPixKey = trRow.pix_key || trainerPixKey;
+              trainerPixKeyType = trRow.pix_key_type || trainerPixKeyType;
+            }
+          }
+        } catch (e) { /* ignora se RPC ainda não foi criada */ }
       }
       st.profile = {
         id: pf.id,
@@ -1372,6 +1621,14 @@ async function fetchUserDataFromSupabase(userId, email) {
         roles: pfRoles,
         trainer_id: pf.trainer_id || null,
         trainerName,
+        trainerPixKey,
+        trainerPixKeyType,
+        phone: pf.phone || pf.notifications?.phone || '',
+        pixKey: pf.pix_key || pf.notifications?.pixKey || '',
+        pixKeyType: pf.pix_key_type || pf.notifications?.pixKeyType || 'aleatoria',
+        planDueDate: pf.plan_due_date || pf.notifications?.planDueDate || '',
+        planAmount: pf.plan_amount != null ? Number(pf.plan_amount) : (pf.notifications?.planAmount ?? null),
+        proPlanStatus: pf.pro_plan_status || pf.notifications?.proPlanStatus || 'trial',
         avatarUrl: pf.avatar_url || pf.notifications?.avatarUrl || '',
         esporte: pf.esporte || pf.notifications?.esporte || '',
         sportPlanEnabled: Boolean(pf.sport_plan_enabled ?? pf.notifications?.sportPlanEnabled ?? false),
@@ -3221,6 +3478,30 @@ function renderAlunos() {
             <button type="submit" class="btn primary">${ICON.check}<span>Salvar dados do aluno</span></button>
           </div>
         </form>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>${ICON.wallet} Plano & Mensalidade</h2>
+          <button type="button" class="btn body small" data-action="renew-student-plan" data-id="${esc(st.id)}">${ICON.plus}<span>Renovar +30 dias</span></button>
+        </div>
+        <form class="form" data-form="student-billing">
+          <input type="hidden" name="student_id" value="${esc(st.id)}" />
+          <div class="row-2">
+            <label class="field">
+              <span>Data de vencimento</span>
+              <input name="plan_due_date" type="date" value="${esc(st.plan_due_date || st.notifications?.planDueDate || '')}" />
+            </label>
+            <label class="field">
+              <span>Valor mensal (R$) — opcional</span>
+              <input name="plan_amount" type="number" step="0.01" min="0" value="${esc(st.plan_amount ?? st.notifications?.planAmount ?? '')}" placeholder="Ex.: 150.00" />
+            </label>
+          </div>
+          ${st.phone || st.notifications?.phone ? `<p class="note" style="margin:0">Telefone do aluno: <b style="color:var(--text)">${esc(st.phone || st.notifications?.phone)}</b></p>` : ''}
+          <div>
+            <button type="submit" class="btn primary small">${ICON.check}<span>Salvar vencimento</span></button>
+          </div>
+        </form>
       </div>`;
 
       // --- Painel 2: MEDIDAS ---
@@ -3781,7 +4062,18 @@ function renderInicio() {
     heat += `<div class="heat-d ${cls} ${kk === k ? 'today' : ''}" title="${d.toLocaleDateString('pt-BR')}">${d.getDate()}</div>`;
   }
 
+  const studentDueDays = getDaysUntilDue(S.profile.planDueDate);
+  const studentBillingAlert = (isPureStudent() && studentDueDays !== null && studentDueDays <= 1) ? `
+  <div class="billing-alert-card ${studentDueDays <= 0 ? 'urgent' : ''}">
+    <div>
+      <div style="font-weight:700;font-size:.94rem">${ICON.wallet} ${studentDueDays < 0 ? 'Mensalidade vencida' : studentDueDays === 0 ? 'Sua mensalidade vence hoje' : 'Sua mensalidade vence amanhã'}</div>
+      <div class="m" style="margin-top:2px">Vencimento: <b>${formatDateBR(S.profile.planDueDate)}</b>${S.profile.planAmount ? ` · ${formatCurrencyBR(S.profile.planAmount)}` : ''}</div>
+    </div>
+    <button type="button" class="btn primary small" data-action="open-settings-section" data-id="financeiro">Ver PIX / Pagar →</button>
+  </div>` : '';
+
   const pessoalPane = `
+  ${studentBillingAlert}
   ${setupBanner()}
   <div class="card hero">
     <div class="ring-wrap">${ring(sc.total / 100, 190, 16, 'var(--lime)')}
@@ -3839,6 +4131,21 @@ function renderInicio() {
       : (getUserRoles(u).includes('user') && String(u.trainer_id) === String(currentUserId))
   );
 
+  const dueSoonStudents = myStudents.filter(s => {
+    const d = getDaysUntilDue(s.plan_due_date || s.notifications?.planDueDate);
+    return d !== null && d <= 1;
+  });
+  const proBillingAlert = dueSoonStudents.length ? `
+  <div class="billing-alert-card ${dueSoonStudents.some(s => (getDaysUntilDue(s.plan_due_date || s.notifications?.planDueDate) ?? 9) <= 0) ? 'urgent' : ''}">
+    <div>
+      <div style="font-weight:700;font-size:.94rem">${ICON.wallet} ${dueSoonStudents.length} ${dueSoonStudents.length === 1 ? 'aluno com vencimento próximo ou hoje' : 'alunos com vencimento próximo ou hoje'}</div>
+      <div class="m" style="margin-top:2px">${dueSoonStudents.slice(0, 3).map(s => esc(s.nome || 'Aluno')).join(', ')}${dueSoonStudents.length > 3 ? ` +${dueSoonStudents.length - 3}` : ''}</div>
+    </div>
+    <button type="button" class="btn primary small" data-action="open-settings-section" data-id="financeiro">Ver Cobranças →</button>
+  </div>` : '';
+
+  const inviteBtnHtml = `<button type="button" class="btn body small" data-action="open-invite-modal">${ICON.link}<span>Convidar Aluno</span></button>`;
+
   const proTabs = [];
 
   // 1. Personal -> Consultoria
@@ -3852,10 +4159,12 @@ function renderInicio() {
     });
 
     const consultoriaPane = `
+    ${proBillingAlert}
     <div class="card">
       <div class="card-head">
         <h2>${ICON.users} Visão Geral da Consultoria</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${inviteBtnHtml}
           <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Meus Alunos →</button>
           <button type="button" class="btn ghost small" data-action="go-nav-shortcut" data-id="protocolos">Protocolos →</button>
         </div>
@@ -3903,10 +4212,12 @@ function renderInicio() {
     const pendingSport = myStudents.filter(s => (studentSportWorkoutsMap[String(s.id)] || []).length === 0);
 
     const tecnicoPane = `
+    ${proBillingAlert}
     <div class="card">
       <div class="card-head">
         <h2>${ICON.trophy} Gestão Esportiva & Turmas</h2>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${inviteBtnHtml}
           <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Turmas & Atletas →</button>
           <button type="button" class="btn ghost small" data-action="go-nav-shortcut" data-id="protocolos">Protocolos →</button>
         </div>
@@ -3965,10 +4276,14 @@ function renderInicio() {
     const withWaterGoal = myStudents.filter(s => Number(s.water_goal_custom || s.notifications?.waterGoalCustom) > 0);
 
     const dietasPane = `
+    ${proBillingAlert}
     <div class="card">
       <div class="card-head">
         <h2>${ICON.fireInline} Acompanhamento Nutricional</h2>
-        <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Meus Clientes →</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${inviteBtnHtml}
+          <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Meus Clientes →</button>
+        </div>
       </div>
       <div class="grid-3">
         ${stat('Clientes', myStudents.length)}
@@ -4795,6 +5110,7 @@ function renderSettingsDropdownHtml() {
     { id: 'lembretes', icon: ICON.bell, label: 'Lembretes' },
     { id: 'treinos', icon: ICON.dumbbellInline, label: 'Treinos' },
     { id: 'nutricao', icon: ICON.dropInline, label: 'Nutrição' },
+    { id: 'financeiro', icon: ICON.wallet, label: 'Financeiro / PIX' },
   ];
   return `
     ${items.map(it => `
@@ -4859,6 +5175,7 @@ function renderConfiguracoes() {
     lembretes: 'Configurações · Lembretes',
     treinos: 'Configurações · Treinos',
     nutricao: 'Configurações · Nutrição',
+    financeiro: 'Configurações · Financeiro / PIX',
     admin: 'Configurações · Administração',
   };
   const backBar = `
@@ -4866,6 +5183,142 @@ function renderConfiguracoes() {
     <button type="button" class="btn ghost small" data-action="close-settings-page">← Voltar</button>
     <span class="note" style="margin:0">${sectionTitleMap[activeSection] || 'Configurações'}</span>
   </div>`;
+
+  if (activeSection === 'financeiro') {
+    const isPro = canManageStudents();
+    const isStudentWithTrainer = isPureStudent() || !!P().trainer_id;
+
+    let proSection = '';
+    if (isPro) {
+      const currPixType = P().pixKeyType || 'cpf';
+      const currPixKey = P().pixKey || '';
+      const myStudents = allProfilesList
+        .filter(u => isRealAdmin()
+          ? getUserRoles(u).includes('user')
+          : (getUserRoles(u).includes('user') && String(u.trainer_id) === String(currentUserId)))
+        .sort((a, b) => {
+          const da = getDaysUntilDue(a.plan_due_date || a.notifications?.planDueDate);
+          const db = getDaysUntilDue(b.plan_due_date || b.notifications?.planDueDate);
+          if (da === null && db === null) return (a.nome || '').localeCompare(b.nome || '');
+          if (da === null) return 1;
+          if (db === null) return -1;
+          return da - db;
+        });
+
+      proSection = `
+      <div class="card">
+        <h2>${ICON.wallet} Minha Chave PIX</h2>
+        <p class="sub">Cadastre sua chave PIX para que seus alunos possam copiá-la e efetuar o pagamento da mensalidade.</p>
+        <form class="form" data-form="settings-pix-key">
+          <div class="row-2">
+            <label class="field">
+              <span>Tipo de chave</span>
+              <select name="pix_key_type">
+                ${Object.entries(PIX_KEY_TYPES).map(([val, lbl]) => `<option value="${val}" ${currPixType === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+              </select>
+            </label>
+            <label class="field">
+              <span>Chave PIX</span>
+              <input name="pix_key" type="text" value="${esc(currPixKey)}" placeholder="Informe sua chave PIX" />
+            </label>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="submit" class="btn primary small">${ICON.check}<span>Salvar Chave PIX</span></button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>${ICON.users} Vencimentos dos Alunos (${myStudents.length})</h2>
+        <p class="sub">Notificações automáticas são enviadas para você e para o aluno 1 dia antes e no dia do vencimento.</p>
+        ${myStudents.length ? `
+          <div class="list">
+            ${myStudents.map(st => {
+              const due = st.plan_due_date || st.notifications?.planDueDate || '';
+              const amt = st.plan_amount ?? st.notifications?.planAmount ?? null;
+              const diff = getDaysUntilDue(due);
+              let statusLabel = 'Sem data';
+              let statusStyle = 'background:rgba(138,144,158,.15);color:var(--muted)';
+              if (diff !== null) {
+                if (diff < 0) { statusLabel = `Vencido (${Math.abs(diff)}d)`; statusStyle = 'background:rgba(255,95,86,.18);color:var(--danger)'; }
+                else if (diff === 0) { statusLabel = 'Vence hoje'; statusStyle = 'background:rgba(255,95,86,.18);color:var(--danger)'; }
+                else if (diff === 1) { statusLabel = 'Vence amanhã'; statusStyle = 'background:rgba(245,158,11,.18);color:var(--food)'; }
+                else { statusLabel = `Em dia (${diff}d)`; statusStyle = 'background:rgba(204,255,0,.15);color:var(--lime)'; }
+              }
+              return `
+              <div class="item">
+                <div class="item-main">
+                  <div class="t" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span>${esc(st.nome || st.email)}</span>
+                    <span class="role-chip" style="${statusStyle}">${statusLabel}</span>
+                  </div>
+                  <div class="m">Vencimento: ${due ? formatDateBR(due) : 'Não definido'}${amt ? ` · ${formatCurrencyBR(amt)}` : ''}</div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button type="button" class="btn primary small" data-action="renew-student-plan" data-id="${esc(st.id)}">Renovar +30 dias</button>
+                </div>
+              </div>`;
+            }).join('')}
+          </div>
+        ` : `<div class="empty">Nenhum aluno vinculado ainda.</div>`}
+      </div>`;
+    }
+
+    let studentSection = '';
+    if (isStudentWithTrainer) {
+      const due = P().planDueDate || '';
+      const amt = P().planAmount ?? null;
+      const diff = getDaysUntilDue(due);
+      const tPixKey = P().trainerPixKey || '';
+      const tPixType = PIX_KEY_TYPES[P().trainerPixKeyType] || 'Chave PIX';
+      const tName = P().trainerName || 'seu profissional';
+
+      let statusLabel = 'Sem vencimento definido';
+      let statusStyle = 'background:rgba(138,144,158,.15);color:var(--muted)';
+      if (diff !== null) {
+        if (diff < 0) { statusLabel = `Vencido há ${Math.abs(diff)} dia(s)`; statusStyle = 'background:rgba(255,95,86,.18);color:var(--danger)'; }
+        else if (diff === 0) { statusLabel = 'Vence hoje'; statusStyle = 'background:rgba(255,95,86,.18);color:var(--danger)'; }
+        else if (diff === 1) { statusLabel = 'Vence amanhã'; statusStyle = 'background:rgba(245,158,11,.18);color:var(--food)'; }
+        else { statusLabel = `Em dia · vence em ${diff} dias`; statusStyle = 'background:rgba(204,255,0,.15);color:var(--lime)'; }
+      }
+
+      studentSection = `
+      <div class="card">
+        <h2>${ICON.wallet} Minha Mensalidade</h2>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:6px">
+          <div>
+            <div style="font-size:1.1rem;font-weight:700">${due ? `Vencimento: ${formatDateBR(due)}` : 'Data de vencimento não definida'}</div>
+            ${amt ? `<div class="m" style="margin-top:2px">Valor: ${formatCurrencyBR(amt)}</div>` : ''}
+          </div>
+          <span class="role-chip" style="${statusStyle}">${statusLabel}</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>${ICON.link} Chave PIX para Pagamento</h2>
+        <p class="sub">Copie a chave PIX abaixo para realizar o pagamento diretamente para ${esc(tName)}.</p>
+        ${tPixKey ? `
+          <div class="pix-copy-box">
+            <div>
+              <div class="m">${esc(tName)} · ${esc(tPixType)}</div>
+              <div class="pix-key-text">${esc(tPixKey)}</div>
+            </div>
+            <button type="button" class="btn primary small" data-action="copy-text" data-id="${esc(tPixKey)}">Copiar Chave PIX</button>
+          </div>
+        ` : `<div class="empty">${esc(tName)} ainda não cadastrou uma chave PIX.</div>`}
+      </div>`;
+    }
+
+    if (!proSection && !studentSection) {
+      studentSection = `
+      <div class="card">
+        <h2>${ICON.wallet} Financeiro / PIX</h2>
+        <div class="empty">Nenhuma cobrança ou chave PIX vinculada a esta conta.</div>
+      </div>`;
+    }
+
+    return `${backBar}${proSection}${studentSection}`;
+  }
 
   if (activeSection === 'treinos') {
     const canEditDays = hasStudentPermission('canEditTrainingDays');
@@ -5833,7 +6286,7 @@ const ACTIONS = {
     syncSettingsDropdownUI();
   },
   'open-settings-section': id => {
-    const validTabs = ['conta', 'lembretes', 'treinos', 'nutricao', 'admin'];
+    const validTabs = ['conta', 'lembretes', 'treinos', 'nutricao', 'financeiro', 'admin'];
     const tab = validTabs.includes(id) ? id : 'conta';
     settingsDropdownOpen = false;
     settingsTab = tab;
@@ -5872,8 +6325,77 @@ const ACTIONS = {
     render(true);
   },
   'set-settings-tab': id => {
-    settingsTab = ['treinos', 'nutricao', 'lembretes', 'conta', 'admin'].includes(id) ? id : 'conta';
+    settingsTab = ['treinos', 'nutricao', 'lembretes', 'conta', 'financeiro', 'admin'].includes(id) ? id : 'conta';
     render();
+  },
+  'set-auth-mode': id => {
+    setAuthMode(id);
+  },
+  'open-invite-modal': async () => {
+    if (!canManageStudents()) return toast('Apenas profissionais podem gerar convites.');
+    await openInviteStudentDialog();
+  },
+  'regenerate-invite-link': async () => {
+    if (!canManageStudents()) return toast('Apenas profissionais podem gerar convites.');
+    await openInviteStudentDialog();
+  },
+  'close-invite-dialog': () => {
+    $('#invite-student-dialog')?.close();
+  },
+  'copy-text': async id => {
+    const text = String(id || '').trim();
+    if (!text) return toast('Nada para copiar.');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      toast('Copiado para a área de transferência!');
+    } catch (e) {
+      toast('Não foi possível copiar automaticamente.');
+    }
+  },
+  'renew-student-plan': async id => {
+    if (!canManageStudents()) return toast('Apenas profissionais podem renovar mensalidades.');
+    const st = allProfilesList.find(u => String(u.id) === String(id));
+    if (!st) return toast('Aluno não encontrado.');
+    const todayStr = dkey();
+    const currDue = st.plan_due_date || st.notifications?.planDueDate || '';
+    const baseDate = (currDue && currDue >= todayStr) ? currDue : todayStr;
+    const nextDue = addDaysToDateStr(baseDate, 30);
+    const mergedNotif = { ...(st.notifications || {}), planDueDate: nextDue };
+
+    if (sb && String(st.id).length > 10) {
+      try {
+        const { error } = await sb.from('profiles').update({
+          plan_due_date: nextDue,
+          last_billing_notified_day: null,
+          notifications: mergedNotif,
+        }).eq('id', st.id);
+        if (error && /column|schema cache/i.test(error.message || '')) {
+          await sb.from('profiles').update({ notifications: mergedNotif }).eq('id', st.id);
+        }
+      } catch (e) { /* salva local */ }
+    }
+
+    st.plan_due_date = nextDue;
+    st.last_billing_notified_day = null;
+    st.notifications = mergedNotif;
+    if (st.email) {
+      const localSt = loadUserState(st.email);
+      localSt.profile.planDueDate = nextDue;
+      localStorage.setItem(userStorageKey(st.email), JSON.stringify(localSt));
+    }
+    render();
+    toast(`Mensalidade renovada até ${formatDateBR(nextDue)}`);
   },
   'reset-water-goal': async () => {
     if (!hasStudentPermission('canEditWaterGoal')) {
@@ -8345,6 +8867,295 @@ const FORMS = {
     $('#workout-dialog').close();
     commit(existing ? 'Treino atualizado' : 'Treino criado');
   },
+
+  'pro-signup': async f => {
+    const errEl = $('#pro-signup-error');
+    if (errEl) errEl.textContent = '';
+
+    const nome = (f.nome?.value || '').trim();
+    const phone = (f.phone?.value || '').trim();
+    const email = (f.email?.value || '').trim().toLowerCase();
+    const senha = f.senha?.value || '';
+    const selectedRoles = $$('input[name="roles"]:checked', f)
+      .map(cb => cb.value)
+      .filter(r => ['trainer', 'coach', 'nutritionist'].includes(r));
+
+    if (!nome) { if (errEl) errEl.textContent = 'Informe seu nome completo.'; return; }
+    if (!phone) { if (errEl) errEl.textContent = 'Informe seu telefone / WhatsApp.'; return; }
+    if (!isValidEmail(email)) { if (errEl) errEl.textContent = 'Informe um endereço de Gmail válido.'; return; }
+    if (senha.length < 6) { if (errEl) errEl.textContent = 'A senha deve ter no mínimo 6 caracteres.'; return; }
+    if (!selectedRoles.length) { if (errEl) errEl.textContent = 'Selecione pelo menos uma área de atuação.'; return; }
+
+    const roles = normalizeRoles(null, selectedRoles);
+    const primaryRole = getPrimaryRole(roles);
+
+    if (sb) {
+      try {
+        const { data, error } = await sb.auth.signUp({
+          email,
+          password: senha,
+          options: { data: { nome, phone, role: primaryRole, roles } },
+        });
+        if (error) throw error;
+
+        const userId = data.user?.id;
+        if (!userId) {
+          if (errEl) errEl.textContent = 'Conta criada! Verifique seu Gmail para confirmar o acesso e depois entre.';
+          return;
+        }
+
+        const notifPayload = { roles, phone, proPlanStatus: 'trial' };
+        const fullProfile = {
+          id: userId,
+          email,
+          nome,
+          phone,
+          role: primaryRole,
+          roles,
+          pro_plan_status: 'trial',
+          notifications: notifPayload,
+        };
+        const { error: profErr } = await sb.from('profiles').upsert(fullProfile, { onConflict: 'id' });
+        if (profErr && /column|schema cache/i.test(profErr.message || '')) {
+          await sb.from('profiles').upsert({
+            id: userId,
+            email,
+            nome,
+            role: primaryRole,
+            notifications: notifPayload,
+          }, { onConflict: 'id' });
+        }
+
+        if (!data.session) {
+          if (errEl) errEl.textContent = 'Conta profissional criada! Confirme o e-mail enviado para o seu Gmail e faça login.';
+          return;
+        }
+
+        const remoteState = await fetchUserDataFromSupabase(userId, email);
+        const st = remoteState || loadUserState(email);
+        st.profile.nome = nome;
+        st.profile.phone = phone;
+        st.profile.role = primaryRole;
+        st.profile.roles = roles;
+        st.profile.proPlanStatus = 'trial';
+
+        const accs = loadAccounts();
+        accs[email] = { ...(accs[email] || {}), id: userId, email, senha, role: primaryRole, roles, nome };
+        saveAccounts(accs);
+        await enterAppWithUser(email, st, userId);
+        toast('Conta profissional criada com sucesso!');
+        return;
+      } catch (err) {
+        if (errEl) errEl.textContent = err?.message || 'Não foi possível criar a conta profissional.';
+        return;
+      }
+    }
+
+    // Fallback modo local
+    const accs = loadAccounts();
+    if (accs[email]) {
+      if (errEl) errEl.textContent = 'Este Gmail já está cadastrado.';
+      return;
+    }
+    const localId = `local-pro-${uid()}`;
+    accs[email] = { id: localId, email, senha, role: primaryRole, roles, nome, phone };
+    saveAccounts(accs);
+    const localSt = loadUserState(email);
+    localSt.profile.nome = nome;
+    localSt.profile.phone = phone;
+    localSt.profile.role = primaryRole;
+    localSt.profile.roles = roles;
+    localSt.profile.proPlanStatus = 'trial';
+    localStorage.setItem(userStorageKey(email), JSON.stringify(localSt));
+    await enterAppWithUser(email, localSt, localId);
+    toast('Conta profissional criada com sucesso!');
+  },
+
+  'invite-signup': async f => {
+    const errEl = $('#invite-signup-error');
+    if (errEl) errEl.textContent = '';
+
+    const token = (f.invite_token?.value || extractInviteTokenFromUrl() || '').trim();
+    const key = (f.verification_key?.value || '').trim().toUpperCase();
+    const nome = (f.nome?.value || '').trim();
+    const phone = (f.phone?.value || '').trim();
+    const idade = Number(f.idade?.value || 0);
+    const email = (f.email?.value || '').trim().toLowerCase();
+    const senha = f.senha?.value || '';
+
+    if (!key) { if (errEl) errEl.textContent = 'Informe a chave de verificação única enviada pelo profissional.'; return; }
+    if (!nome) { if (errEl) errEl.textContent = 'Informe seu nome completo.'; return; }
+    if (!phone) { if (errEl) errEl.textContent = 'Informe seu telefone / WhatsApp.'; return; }
+    if (!idade || idade < 10 || idade > 110) { if (errEl) errEl.textContent = 'Informe uma idade válida.'; return; }
+    if (!isValidEmail(email)) { if (errEl) errEl.textContent = 'Informe um endereço de Gmail válido.'; return; }
+    if (senha.length < 6) { if (errEl) errEl.textContent = 'A senha deve ter no mínimo 6 caracteres.'; return; }
+
+    if (sb) {
+      try {
+        const { data: vRes, error: vErr } = await sb.rpc('validate_invite', {
+          p_token: token,
+          p_key: key,
+        });
+        if (vErr) throw vErr;
+        if (!vRes?.valid) {
+          if (errEl) errEl.textContent = vRes?.error || 'Chave de verificação inválida, já utilizada ou expirada.';
+          return;
+        }
+
+        const resolvedToken = vRes.token || token;
+        const { data: sData, error: sErr } = await sb.auth.signUp({
+          email,
+          password: senha,
+          options: { data: { nome, phone, idade, role: 'user', roles: ['user'] } },
+        });
+        if (sErr) throw sErr;
+
+        const userId = sData.user?.id;
+        if (!userId) {
+          if (errEl) errEl.textContent = 'Não foi possível concluir o registro. Tente novamente.';
+          return;
+        }
+
+        const { data: cRes, error: cErr } = await sb.rpc('consume_invite', {
+          p_token: resolvedToken,
+          p_key: key,
+          p_user_id: userId,
+          p_nome: nome,
+          p_phone: phone,
+          p_idade: idade,
+        });
+        if (cErr || !cRes?.ok) {
+          if (errEl) errEl.textContent = cRes?.error || cErr?.message || 'Não foi possível validar o convite.';
+          return;
+        }
+
+        try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignora */ }
+
+        if (!sData.session) {
+          if (errEl) errEl.textContent = 'Cadastro concluído! Confirme o link enviado ao seu Gmail e faça login.';
+          return;
+        }
+
+        const remoteState = await fetchUserDataFromSupabase(userId, email);
+        const st = remoteState || loadUserState(email);
+        st.profile.nome = nome;
+        st.profile.phone = phone;
+        st.profile.idade = idade;
+        st.profile.role = 'user';
+        st.profile.roles = ['user'];
+        st.profile.trainer_id = cRes.trainer_id || vRes.trainer_id || null;
+        st.profile.trainerName = cRes.trainer_name || vRes.trainer_name || '';
+        st.profile.planDueDate = cRes.plan_due_date || addDaysToDateStr(dkey(), 30);
+
+        const accs = loadAccounts();
+        accs[email] = { ...(accs[email] || {}), id: userId, email, senha, role: 'user', roles: ['user'], nome };
+        saveAccounts(accs);
+        await enterAppWithUser(email, st, userId);
+        toast(`Bem-vindo(a), ${nome}! Conta vinculada a ${st.profile.trainerName || 'seu profissional'}.`);
+        return;
+      } catch (err) {
+        if (errEl) errEl.textContent = err?.message || 'Erro ao concluir registro por convite.';
+        return;
+      }
+    }
+
+    // Fallback modo local (valida uso único e validade de 24h)
+    const invites = loadLocalInvites();
+    const inv = invites.find(i =>
+      (!token || i.token === token)
+      && String(i.verification_key || '').toUpperCase() === key
+      && !i.used_at
+      && Number(i.expires_at_ms || 0) > Date.now()
+    );
+    if (!inv) {
+      if (errEl) errEl.textContent = 'Chave de verificação inválida, já utilizada ou expirada (limite de 24h).';
+      return;
+    }
+
+    const accs = loadAccounts();
+    if (accs[email]) {
+      if (errEl) errEl.textContent = 'Este Gmail já está cadastrado.';
+      return;
+    }
+
+    inv.used_at = new Date().toISOString();
+    saveLocalInvites(invites.filter(i => i.token !== inv.token));
+
+    const localId = `local-stu-${uid()}`;
+    const dueDate = addDaysToDateStr(dkey(), 30);
+    accs[email] = { id: localId, email, senha, role: 'user', roles: ['user'], nome, phone, idade, trainer_id: inv.trainer_id };
+    saveAccounts(accs);
+
+    const localSt = loadUserState(email);
+    localSt.profile.nome = nome;
+    localSt.profile.phone = phone;
+    localSt.profile.idade = idade;
+    localSt.profile.role = 'user';
+    localSt.profile.roles = ['user'];
+    localSt.profile.trainer_id = inv.trainer_id || null;
+    localSt.profile.trainerName = inv.trainer_name || '';
+    localSt.profile.planDueDate = dueDate;
+    localStorage.setItem(userStorageKey(email), JSON.stringify(localSt));
+
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignora */ }
+    await enterAppWithUser(email, localSt, localId);
+    toast(`Bem-vindo(a), ${nome}!`);
+  },
+
+  'settings-pix-key': async f => {
+    if (!canManageStudents()) return toast('Apenas profissionais podem cadastrar chave PIX.');
+    const pixKeyType = (f.pix_key_type?.value || 'cpf').trim();
+    const pixKey = (f.pix_key?.value || '').trim();
+    S.profile.pixKeyType = pixKeyType;
+    S.profile.pixKey = pixKey;
+    saveLocalState();
+    await syncProfileToSupabase();
+    render();
+    toast(pixKey ? 'Chave PIX salva com sucesso!' : 'Chave PIX removida.');
+  },
+
+  'student-billing': async f => {
+    if (!canManageStudents()) return toast('Apenas profissionais podem editar vencimentos.');
+    const sid = (f.student_id?.value || '').trim();
+    const st = allProfilesList.find(u => String(u.id) === sid);
+    if (!st) return toast('Aluno não encontrado.');
+
+    const planDueDate = (f.plan_due_date?.value || '').trim() || null;
+    const rawAmount = (f.plan_amount?.value || '').trim();
+    const planAmount = rawAmount !== '' ? Number(rawAmount) : null;
+    const mergedNotif = {
+      ...(st.notifications || {}),
+      planDueDate: planDueDate || '',
+      planAmount,
+    };
+
+    if (sb && String(st.id).length > 10) {
+      try {
+        const { error } = await sb.from('profiles').update({
+          plan_due_date: planDueDate,
+          plan_amount: planAmount,
+          last_billing_notified_day: null,
+          notifications: mergedNotif,
+        }).eq('id', st.id);
+        if (error && /column|schema cache/i.test(error.message || '')) {
+          await sb.from('profiles').update({ notifications: mergedNotif }).eq('id', st.id);
+        }
+      } catch (e) { /* salva local */ }
+    }
+
+    st.plan_due_date = planDueDate;
+    st.plan_amount = planAmount;
+    st.last_billing_notified_day = null;
+    st.notifications = mergedNotif;
+    if (st.email) {
+      const localSt = loadUserState(st.email);
+      localSt.profile.planDueDate = planDueDate || '';
+      localSt.profile.planAmount = planAmount;
+      localStorage.setItem(userStorageKey(st.email), JSON.stringify(localSt));
+    }
+    render();
+    toast('Vencimento e valor da mensalidade atualizados!');
+  },
 };
 
 /* ---------- Eventos Globais ---------- */
@@ -8941,6 +9752,14 @@ setInterval(() => {
   workoutProtocols = loadLocalProtocols();
   aiSettings = loadLocalAiSettings();
   await initSupabase();
+
+  const hasInviteUrl = Boolean(extractInviteTokenFromUrl()) || String(location.hash || '').startsWith('#/convite');
+  if (hasInviteUrl) {
+    render();
+    const handled = await checkIncomingInviteUrl();
+    if (!handled) setAuthMode('invite');
+    return;
+  }
 
   if (sb) {
     try {

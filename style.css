@@ -1640,3 +1640,73 @@ td { padding: 10px; box-shadow: 0 -1px 0 var(--line); white-space: nowrap; }
   .row-2 { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .user-pill b { max-width: 78px; }
 }
+
+/* ---------- Registro Profissional, Convite Único e Financeiro / PIX ---------- */
+.pro-plan-box {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--lime) 10%, var(--bg-2));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--lime) 30%, transparent);
+  margin-bottom: 14px;
+}
+.invite-key-box {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: grid;
+  gap: 8px;
+}
+.invite-key-code {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  color: var(--lime);
+  text-align: center;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.btn-whatsapp {
+  background: hsl(142 70% 42%);
+  color: #fff;
+  box-shadow: 0 8px 20px -10px hsl(142 70% 42% / .7);
+}
+.btn-whatsapp:hover {
+  background: hsl(142 70% 37%);
+}
+.pix-copy-box {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pix-key-text {
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--text);
+  word-break: break-all;
+}
+.billing-alert-card {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: color-mix(in oklab, var(--body) 12%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--body) 38%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.billing-alert-card.urgent {
+  background: color-mix(in oklab, var(--danger) 14%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--danger) 42%, transparent);
+}

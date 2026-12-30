@@ -12,37 +12,126 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="style.css?v=20261230b" />
+  <link rel="stylesheet" href="style.css?v=20261230c" />
 </head>
 <body>
-  <!-- Tela de Login Exclusiva (Criação de contas restrita ao Administrador no Painel /admin) -->
+  <!-- Tela de Acesso: Login, Cadastro Profissional e Registro por Convite (Aluno) -->
   <section class="auth-gate" id="auth-gate" aria-label="Acesso à conta">
     <div class="auth-card">
       <div class="auth-head">
         <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 10h2V8h2v8H4v-2H2zm4-4h3v12H6zm9 0h3v12h-3zm3 2h2v2h2v4h-2v2h-2zM9 11h6v2H9z"/></svg></span>Pulso</div>
       </div>
 
-      <div class="auth-welcome">
-        <h2>Acesso ao Sistema</h2>
-        <p class="sub" style="margin:4px 0 0">Entre com o Gmail e a senha cadastrados pelo administrador.</p>
+      <!-- Painel 1: Login -->
+      <div id="auth-panel-login">
+        <div class="auth-welcome">
+          <h2>Entrar no Pulso</h2>
+        </div>
+        <form class="form" id="login-form" data-form="login">
+          <label class="field">
+            <span>Seu Gmail</span>
+            <input name="email" id="login-email" type="email" required placeholder="seuemail@gmail.com" autocomplete="email" />
+          </label>
+          <label class="field">
+            <span>Senha</span>
+            <input name="senha" id="login-senha" type="password" required minlength="6" placeholder="Sua senha" autocomplete="current-password" />
+          </label>
+          <p class="auth-error" id="login-error" role="alert"></p>
+          <button type="submit" class="btn primary" id="login-submit">Entrar na conta</button>
+        </form>
+        <div class="auth-foot" style="display:grid;gap:8px;margin-top:14px">
+          <button type="button" class="btn ghost small" data-action="set-auth-mode" data-id="pro">Sou Profissional (Criar conta)</button>
+          <button type="button" class="btn ghost small" data-action="set-auth-mode" data-id="invite">Sou Aluno (Tenho link / chave de convite)</button>
+        </div>
       </div>
 
-      <!-- Formulário Único de Login -->
-      <form class="form" id="login-form" data-form="login">
-        <label class="field">
-          <span>Seu Gmail</span>
-          <input name="email" id="login-email" type="email" required placeholder="seuemail@gmail.com" autocomplete="email" />
-        </label>
-        <label class="field">
-          <span>Senha</span>
-          <input name="senha" id="login-senha" type="password" required minlength="6" placeholder="Sua senha" autocomplete="current-password" />
-        </label>
-        <p class="auth-error" id="login-error" role="alert"></p>
-        <button type="submit" class="btn primary" id="login-submit">Entrar na conta</button>
-      </form>
+      <!-- Painel 2: Cadastro de Profissional (Plano Profissional R$ 49,90/mês — Gratuito no período inicial) -->
+      <div id="auth-panel-pro" style="display:none">
+        <div class="auth-welcome">
+          <h2>Cadastro Profissional</h2>
+        </div>
+        <div class="pro-plan-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+            <b style="font-family:var(--font-display);font-size:1rem">Plano Profissional</b>
+            <span class="role-chip user">Gratuito no período inicial</span>
+          </div>
+          <div style="font-family:var(--font-display);font-size:1.35rem;font-weight:700;margin-top:4px">
+            R$ 49,90 <small style="font-size:.78rem;font-weight:500;color:var(--muted)">/mês · acesso liberado sem cobrança agora</small>
+          </div>
+        </div>
+        <form class="form" id="pro-signup-form" data-form="pro-signup">
+          <label class="field">
+            <span>Nome completo *</span>
+            <input name="nome" type="text" required placeholder="Ex.: Carlos Silva" />
+          </label>
+          <label class="field">
+            <span>Telefone / WhatsApp *</span>
+            <input name="phone" type="tel" required placeholder="(11) 99999-9999" />
+          </label>
+          <label class="field">
+            <span>Seu Gmail *</span>
+            <input name="email" type="email" required placeholder="profissional@gmail.com" autocomplete="email" />
+          </label>
+          <label class="field">
+            <span>Senha * (mín. 6)</span>
+            <input name="senha" type="password" required minlength="6" placeholder="Crie uma senha" autocomplete="new-password" />
+          </label>
+          <div class="field">
+            <span>Sua atuação * (pode selecionar mais de uma)</span>
+            <div class="roles-picker">
+              <label class="role-toggle-pill"><input type="checkbox" name="roles" value="trainer" checked /><span>Personal Trainer</span></label>
+              <label class="role-toggle-pill"><input type="checkbox" name="roles" value="coach" /><span>Técnico</span></label>
+              <label class="role-toggle-pill"><input type="checkbox" name="roles" value="nutritionist" /><span>Nutricionista</span></label>
+            </div>
+          </div>
+          <p class="auth-error" id="pro-signup-error" role="alert"></p>
+          <button type="submit" class="btn primary">Criar conta profissional</button>
+        </form>
+        <div class="auth-foot" style="display:grid;gap:8px;margin-top:12px">
+          <button type="button" class="btn ghost small" data-action="set-auth-mode" data-id="login">← Voltar para Entrar</button>
+        </div>
+      </div>
 
-      <div class="auth-foot">
-        <p class="note" style="margin:0;text-align:center">Novas contas e permissões são criadas exclusivamente pelo Administrador.</p>
+      <!-- Painel 3: Registro de Aluno via Convite + Chave Única (24h, uso único) -->
+      <div id="auth-panel-invite" style="display:none">
+        <div class="auth-welcome">
+          <h2>Registro por Convite</h2>
+          <p class="note" id="invite-trainer-banner" style="margin:6px 0 0;color:var(--lime)"></p>
+        </div>
+        <form class="form" id="invite-signup-form" data-form="invite-signup">
+          <input type="hidden" name="invite_token" id="inv-token-input" />
+          <label class="field">
+            <span>Chave de verificação única * (validade 24h)</span>
+            <input name="verification_key" id="inv-key-input" type="text" required placeholder="Ex.: PULSO-7K9M" style="text-transform:uppercase;letter-spacing:.08em;font-weight:700" />
+          </label>
+          <label class="field">
+            <span>Nome completo *</span>
+            <input name="nome" type="text" required placeholder="Seu nome completo" />
+          </label>
+          <div class="row-2">
+            <label class="field">
+              <span>Telefone / WhatsApp *</span>
+              <input name="phone" type="tel" required placeholder="(11) 99999-9999" />
+            </label>
+            <label class="field">
+              <span>Idade *</span>
+              <input name="idade" type="number" min="10" max="110" required placeholder="Ex.: 25" />
+            </label>
+          </div>
+          <label class="field">
+            <span>Seu Gmail *</span>
+            <input name="email" type="email" required placeholder="aluno@gmail.com" autocomplete="email" />
+          </label>
+          <label class="field">
+            <span>Crie sua senha * (mín. 6)</span>
+            <input name="senha" type="password" required minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="new-password" />
+          </label>
+          <p class="auth-error" id="invite-signup-error" role="alert"></p>
+          <button type="submit" class="btn primary">Validar chave e criar conta</button>
+        </form>
+        <div class="auth-foot" style="display:grid;gap:8px;margin-top:12px">
+          <button type="button" class="btn ghost small" data-action="set-auth-mode" data-id="login">← Voltar para Entrar</button>
+        </div>
       </div>
     </div>
   </section>
@@ -402,11 +491,20 @@
     </form>
   </dialog>
 
+  <!-- Modal de Convite de Aluno (Link + Chave Única 24h + Chamar no WhatsApp) -->
+  <dialog id="invite-student-dialog" class="dialog" style="width:min(520px,calc(100vw - 20px))">
+    <div id="invite-student-dialog-body" style="display:grid;gap:14px"></div>
+    <div class="dialog-actions" style="margin-top:14px">
+      <button type="button" class="btn ghost small" data-action="regenerate-invite-link">Gerar nova chave</button>
+      <button type="button" class="btn primary small" data-action="close-invite-dialog">Fechar</button>
+    </div>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <!-- SDK oficial @supabase/supabase-js -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-  <script src="supabaseClient.js?v=20261230b"></script>
-  <script src="app.js?v=20261230b"></script>
+  <script src="supabaseClient.js?v=20261230c"></script>
+  <script src="app.js?v=20261230c"></script>
 </body>
 </html>

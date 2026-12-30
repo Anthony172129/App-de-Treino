@@ -1166,3 +1166,181 @@ with check (
   public.has_role('admin')
   or ((public.has_role('trainer') or public.has_role('coach')) and trainer_id = auth.uid())
 );
+
+-- =========================================================================
+-- ATUALIZAÇÃO: Convites Únicos (24h), Registro Self-Service, Cobrança e PIX
+-- =========================================================================
+alter table public.profiles
+  add column if not exists phone text not null default '',
+  add column if not exists pix_key text not null default '',
+  add column if not exists pix_key_type text not null default 'aleatoria',
+  add column if not exists plan_due_date date,
+  add column if not exists plan_amount numeric(10,2),
+  add column if not exists pro_plan_status text not null default 'trial',
+  add column if not exists last_billing_notified_day date;
+
+-- Tabela de convites únicos com validade de 24h e uso único
+create table if not exists public.invite_tokens (
+  id uuid primary key default gen_random_uuid(),
+  token text not null unique,
+  verification_key text not null,
+  trainer_id uuid not null references public.profiles(id) on delete cascade,
+  trainer_name text not null default '',
+  expires_at timestamptz not null default (now() + interval '24 hours'),
+  used_at timestamptz,
+  used_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_invite_tokens_trainer on public.invite_tokens (trainer_id, created_at desc);
+create index if not exists idx_invite_tokens_expires on public.invite_tokens (expires_at);
+
+alter table public.invite_tokens enable row level security;
+
+drop policy if exists "invite_tokens_owner_all" on public.invite_tokens;
+create policy "invite_tokens_owner_all" on public.invite_tokens
+for all to authenticated
+using (trainer_id = auth.uid() or public.is_admin())
+with check (trainer_id = auth.uid() or public.is_admin());
+
+-- RPC pública (anon + authenticated) para validar link + chave única antes do cadastro
+create or replace function public.validate_invite(p_token text, p_key text default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_inv public.invite_tokens%rowtype;
+begin
+  -- Remove convites expirados automaticamente
+  delete from public.invite_tokens where expires_at < now();
+
+  if trim(coalesce(p_token, '')) <> '' then
+    select * into v_inv
+    from public.invite_tokens
+    where token = trim(p_token)
+    limit 1;
+  elsif trim(coalesce(p_key, '')) <> '' then
+    select * into v_inv
+    from public.invite_tokens
+    where upper(trim(verification_key)) = upper(trim(p_key))
+    limit 1;
+  end if;
+
+  if not found then
+    return jsonb_build_object('valid', false, 'error', 'Link ou chave de convite inválido ou expirado (validade de 24h).');
+  end if;
+
+  if v_inv.used_at is not null then
+    return jsonb_build_object('valid', false, 'error', 'Este convite já foi utilizado.');
+  end if;
+
+  if v_inv.expires_at < now() then
+    delete from public.invite_tokens where id = v_inv.id;
+    return jsonb_build_object('valid', false, 'error', 'Este convite expirou (limite de 24 horas). Solicite um novo link.');
+  end if;
+
+  if p_key is not null and trim(p_key) <> '' then
+    if upper(trim(v_inv.verification_key)) <> upper(trim(p_key)) then
+      return jsonb_build_object('valid', false, 'error', 'Chave de verificação incorreta.');
+    end if;
+  end if;
+
+  return jsonb_build_object(
+    'valid', true,
+    'token', v_inv.token,
+    'trainer_id', v_inv.trainer_id,
+    'trainer_name', v_inv.trainer_name,
+    'expires_at', v_inv.expires_at
+  );
+end;
+$$;
+
+grant execute on function public.validate_invite(text, text) to anon, authenticated;
+
+-- RPC para consumir convite atomicamente (uso único) e vincular o novo aluno com vencimento inicial de 30 dias
+create or replace function public.consume_invite(
+  p_token text,
+  p_key text,
+  p_user_id uuid,
+  p_nome text,
+  p_phone text,
+  p_idade int
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_inv public.invite_tokens%rowtype;
+begin
+  delete from public.invite_tokens where expires_at < now();
+
+  select * into v_inv
+  from public.invite_tokens
+  where (trim(coalesce(p_token, '')) = '' or token = trim(p_token))
+    and used_at is null
+    and expires_at >= now()
+    and upper(trim(verification_key)) = upper(trim(coalesce(p_key, '')))
+  limit 1
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'Chave de verificação inválida, já utilizada ou expirada.');
+  end if;
+
+  update public.invite_tokens
+  set used_at = now(), used_by = p_user_id
+  where id = v_inv.id;
+
+  update public.profiles
+  set
+    nome = coalesce(nullif(trim(p_nome), ''), nome),
+    phone = coalesce(trim(p_phone), ''),
+    idade = coalesce(p_idade, idade),
+    role = 'user',
+    roles = array['user']::text[],
+    trainer_id = v_inv.trainer_id,
+    plan_due_date = coalesce(plan_due_date, (current_date + 30)),
+    notifications = coalesce(notifications, '{}'::jsonb) || jsonb_build_object('trainerName', v_inv.trainer_name, 'roles', jsonb_build_array('user'))
+  where id = p_user_id;
+
+  return jsonb_build_object(
+    'ok', true,
+    'trainer_id', v_inv.trainer_id,
+    'trainer_name', v_inv.trainer_name,
+    'plan_due_date', (current_date + 30)
+  );
+end;
+$$;
+
+grant execute on function public.consume_invite(text, text, uuid, text, text, int) to anon, authenticated;
+
+-- RPC para o aluno ler a Chave PIX e nome do profissional vinculado com segurança
+create or replace function public.get_my_trainer_billing()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    (
+      select jsonb_build_object(
+        'trainer_id', tr.id,
+        'trainer_name', coalesce(tr.nome, tr.email, ''),
+        'pix_key', coalesce(tr.pix_key, ''),
+        'pix_key_type', coalesce(tr.pix_key_type, 'aleatoria')
+      )
+      from public.profiles me
+      join public.profiles tr on tr.id = me.trainer_id
+      where me.id = auth.uid()
+      limit 1
+    ),
+    jsonb_build_object('trainer_id', null, 'trainer_name', '', 'pix_key', '', 'pix_key_type', 'aleatoria')
+  );
+$$;
+
+grant execute on function public.get_my_trainer_billing() to authenticated;

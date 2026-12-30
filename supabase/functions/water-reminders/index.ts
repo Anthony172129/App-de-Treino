@@ -306,11 +306,99 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // 4. LIMPEZA DE CONVITES EXPIRADOS (24h) + COBRANÇA AUTOMÁTICA (1 DIA ANTES E NO DIA)
+  // -------------------------------------------------------------------------
+  let sentBillingStudent = 0;
+  let sentBillingTrainer = 0;
+  try {
+    await supabase.from('invite_tokens').delete().lt('expires_at', nowIso);
+  } catch (_) { /* ignora se tabela ainda não existir */ }
+
+  // Dispara avisos de cobrança a partir das 09:00 (horário de Brasília), 1x por dia
+  if (nowZ.totalMin >= 9 * 60) {
+    try {
+      const todayKey = nowZ.dkey; // YYYY-MM-DD
+      const tomorrowDate = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+      const tomorrowKey = getZonedParts(tomorrowDate, DEFAULT_TIMEZONE).dkey;
+
+      const { data: dueStudents } = await supabase
+        .from('profiles')
+        .select('id, nome, email, trainer_id, plan_due_date, plan_amount, last_billing_notified_day, push_subscription')
+        .in('plan_due_date', [todayKey, tomorrowKey]);
+
+      if (Array.isArray(dueStudents) && dueStudents.length) {
+        const trainerIds = [...new Set(dueStudents.map(s => s.trainer_id).filter(Boolean))];
+        const trainersMap = new Map<string, any>();
+        if (trainerIds.length) {
+          const { data: trRows } = await supabase
+            .from('profiles')
+            .select('id, nome, email, push_subscription')
+            .in('id', trainerIds);
+          (trRows || []).forEach(t => trainersMap.set(String(t.id), t));
+        }
+
+        for (const st of dueStudents) {
+          if (String(st.last_billing_notified_day || '') === todayKey) continue;
+          const isToday = String(st.plan_due_date) === todayKey;
+          const whenLabel = isToday ? 'vence hoje' : 'vence amanhã';
+          const stName = (st.nome || st.email || 'Aluno').trim();
+          const stFirst = stName.split(' ')[0];
+          const valStr = st.plan_amount ? ` (R$ ${Number(st.plan_amount).toFixed(2).replace('.', ',')})` : '';
+
+          // 1) Push para o Aluno
+          if (st.push_subscription?.endpoint) {
+            try {
+              await webpush.sendNotification(
+                st.push_subscription,
+                JSON.stringify({
+                  title: isToday ? `Sua mensalidade vence hoje, ${stFirst}` : `Lembrete de mensalidade, ${stFirst}`,
+                  body: `Seu plano ${whenLabel}${valStr}. Abra Mais → Financeiro / PIX para copiar a chave PIX do seu profissional.`,
+                  tag: `pulso-billing-student-${todayKey}`,
+                  type: 'billing',
+                  url: './index.html#/app/configuracoes',
+                  timestamp: now.getTime(),
+                }),
+                { TTL: 3600 }
+              );
+              sentBillingStudent++;
+            } catch (_) { /* ignora erro pontual */ }
+          }
+
+          // 2) Push para o Profissional (Personal / Técnico / Nutricionista)
+          const tr = st.trainer_id ? trainersMap.get(String(st.trainer_id)) : null;
+          if (tr?.push_subscription?.endpoint) {
+            try {
+              await webpush.sendNotification(
+                tr.push_subscription,
+                JSON.stringify({
+                  title: isToday ? `Vencimento hoje: ${stName}` : `Vencimento amanhã: ${stName}`,
+                  body: `A mensalidade de ${stName} ${whenLabel}${valStr}. Confira em Mais → Financeiro / PIX.`,
+                  tag: `pulso-billing-trainer-${st.id}-${todayKey}`,
+                  type: 'billing',
+                  url: './index.html#/app/configuracoes',
+                  timestamp: now.getTime(),
+                }),
+                { TTL: 3600 }
+              );
+              sentBillingTrainer++;
+            } catch (_) { /* ignora erro pontual */ }
+          }
+
+          await supabase
+            .from('profiles')
+            .update({ last_billing_notified_day: todayKey })
+            .eq('id', st.id);
+        }
+      }
+    } catch (_) { /* ignora se colunas de cobrança ainda não existirem */ }
+  }
+
   return new Response(
     JSON.stringify({
       ok: true,
       checked: (profiles || []).length,
-      sent: { water: sentWater, meal: sentMeal, workout: sentWorkout },
+      sent: { water: sentWater, meal: sentMeal, workout: sentWorkout, billingStudent: sentBillingStudent, billingTrainer: sentBillingTrainer },
       deferred,
       failed,
       cleaned,
