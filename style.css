@@ -352,9 +352,10 @@ svg { display: block; }
   overflow: hidden;
   min-width: 0;
 }
-.card h2 { font-size: 1.12rem; margin-bottom: 4px; }
-.card .sub { color: var(--muted); font-size: .86rem; margin-bottom: 16px; }
-.card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.card h2 { font-size: 1.12rem; margin-bottom: 12px; }
+.card .sub { display: none; }
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.card-head h2 { margin-bottom: 0; }
 
 .stat { background: var(--surface-2); border-radius: var(--radius-sm); padding: 13px 14px; min-width: 0; }
 .stat .k { color: var(--muted); font-size: .74rem; text-transform: uppercase; letter-spacing: .07em; }

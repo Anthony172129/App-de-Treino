@@ -888,6 +888,12 @@ const canManageOwnWorkouts = (r = getEffectiveRoles()) => canManageOwnPhysicalWo
 const canManageStudentWorkouts = (r = getEffectiveRoles()) => canManagePhysicalStudentWorkouts(r) || canManageSportStudentWorkouts(r);
 const canAccessProtocols = (r = getEffectiveRoles()) => canManagePhysicalStudentWorkouts(r) || canManageSportStudentWorkouts(r);
 
+// Protocolos são estritamente particulares ao profissional que os criou
+const isMyProtocol = p => Boolean(p && p.trainer_id && currentUserId && String(p.trainer_id) === String(currentUserId));
+
+let inicioProTab = null;
+let activeInicioProTabs = [];
+
 function sortSports(list) {
   return [...(list || [])].sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { sensitivity: 'base' }));
 }
@@ -1535,6 +1541,7 @@ async function fetchAllProfilesForAdminOrTrainer() {
       const { data: allP, error: pErr } = await sb
         .from('workout_protocols')
         .select('*')
+        .eq('trainer_id', currentUserId)
         .order('created_at', { ascending: false });
       if (!pErr && Array.isArray(allP)) {
         saveLocalProtocols(allP.map(pr => ({
@@ -2872,8 +2879,7 @@ function renderProtocolos() {
       : (getUserRoles(u).includes('user') && String(u.trainer_id) === String(currentUserId))
   );
   const myProtocols = workoutProtocols.filter(p => {
-    const owned = isRealAdmin() ? true : (!p.trainer_id || String(p.trainer_id) === String(currentUserId));
-    if (!owned) return false;
+    if (!isMyProtocol(p)) return false;
     const isSport = p.tipo === 'esportivo';
     if (isSport && !allowSport) return false;
     if (!isSport && !allowPhys) return false;
@@ -3261,7 +3267,7 @@ function renderAlunos() {
         : sportWorkoutsCatalog;
       const activeStTab = ['resumo', 'fisico', 'esportivo'].includes(studentTrainingTab) ? studentTrainingTab : 'fisico';
       const myProtocols = workoutProtocols.filter(p =>
-        S.profile.role === 'admin' ? true : (!p.trainer_id || String(p.trainer_id) === String(currentUserId))
+        isMyProtocol(p) && (p.tipo || 'fisico') !== 'esportivo'
       );
 
       const resumoGeralView = `
@@ -3736,7 +3742,7 @@ function renderAlunos() {
   </div>`;
 }
 
-/* ---------- Tela: Metas (início — com Calendário de Treinos integrado) ---------- */
+/* ---------- Tela: Início (Top Tabs Profissionais prioritárias + Pessoal) ---------- */
 function renderInicio() {
   const k = dkey(), sc = score(k), st = streak();
   const total = totalPoints(), level = Math.floor(total / 500) + 1, inLevel = total % 500;
@@ -3765,7 +3771,6 @@ function renderInicio() {
       <span>${DAYS_SHORT[d.getDay()]}</span></div>`;
   }
 
-  // Calendário de Treinos (movido da aba Treinos para Início)
   const start = addDays(now, -now.getDay() - 28);
   const firstUse = Object.keys(S.log).sort()[0] || k;
   let heat = DAYS_SHORT.map(d => `<div class="heat-h">${d[0]}</div>`).join('');
@@ -3776,7 +3781,8 @@ function renderInicio() {
     heat += `<div class="heat-d ${cls} ${kk === k ? 'today' : ''}" title="${d.toLocaleDateString('pt-BR')}">${d.getDate()}</div>`;
   }
 
-  return `${setupBanner()}
+  const pessoalPane = `
+  ${setupBanner()}
   <div class="card hero">
     <div class="ring-wrap">${ring(sc.total / 100, 190, 16, 'var(--lime)')}
       <div class="ring-center"><div class="big">${sc.total}%</div><div class="lbl">meta do dia</div></div>
@@ -3796,13 +3802,13 @@ function renderInicio() {
   </div>
   <div class="grid-2">
     <div class="card">
-      <h2>Pontuação acumulada</h2><p class="sub">Cada dia vale até 100 pontos. A cada 500 pontos você sobe de nível.</p>
+      <h2>Pontuação acumulada</h2>
       <div class="grid-3">${stat('Nível', level)}${stat('Pontos', fmt(total))}${stat('Sequência', st, st === 1 ? 'dia' : 'dias')}</div>
       <div class="level-bar"><i style="width:${(inLevel / 500) * 100}%"></i></div>
       <p class="note" style="margin:0">${500 - inLevel} pontos para o nível ${level + 1}</p>
     </div>
     <div class="card">
-      <h2>Últimos 7 dias</h2><p class="sub">Pontuação diária</p>
+      <h2>Últimos 7 dias</h2>
       <div class="week">${week}</div>
     </div>
   </div>
@@ -3814,6 +3820,203 @@ function renderInicio() {
     </div>
     <div class="heat">${heat}</div>
     <div class="legend"><span><i style="background:var(--lime)"></i>Treinou</span><span><i style="background:hsl(356 80% 64% / .3)"></i>Faltou</span><span><i style="box-shadow:inset 0 0 0 1px var(--line)"></i>Descanso</span></div>
+  </div>`;
+
+  const effRoles = getEffectiveRoles();
+  const isPersonal = effRoles.includes('trainer');
+  const isCoach = effRoles.includes('coach');
+  const isNutri = effRoles.includes('nutritionist');
+
+  // Aluno e User (Particular) veem diretamente o painel Pessoal
+  if (!isPersonal && !isCoach && !isNutri) {
+    activeInicioProTabs = [];
+    return pessoalPane;
+  }
+
+  const myStudents = allProfilesList.filter(u =>
+    isRealAdmin()
+      ? getUserRoles(u).includes('user')
+      : (getUserRoles(u).includes('user') && String(u.trainer_id) === String(currentUserId))
+  );
+
+  const proTabs = [];
+
+  // 1. Personal -> Consultoria
+  if (isPersonal) {
+    const myPhysProtos = workoutProtocols.filter(p => isMyProtocol(p) && (p.tipo || 'fisico') !== 'esportivo');
+    const withPhys = myStudents.filter(s => (studentWorkoutsMap[String(s.id)] || []).length > 0);
+    const pendingPhys = myStudents.filter(s => {
+      const wList = studentWorkoutsMap[String(s.id)] || [];
+      const mList = studentMeasuresMap[String(s.id)] || [];
+      return wList.length === 0 || mList.length === 0;
+    });
+
+    const consultoriaPane = `
+    <div class="card">
+      <div class="card-head">
+        <h2>${ICON.users} Visão Geral da Consultoria</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Meus Alunos →</button>
+          <button type="button" class="btn ghost small" data-action="go-nav-shortcut" data-id="protocolos">Protocolos →</button>
+        </div>
+      </div>
+      <div class="grid-3">
+        ${stat('Alunos ativos', myStudents.length)}
+        ${stat('Com ficha física', withPhys.length, `de ${myStudents.length}`)}
+        ${stat('Protocolos físicos', myPhysProtos.length)}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>${ICON.dumbbellInline} Pendências de Alunos (${pendingPhys.length})</h2>
+      ${pendingPhys.length ? `
+        <div style="display:grid;gap:10px">
+          ${pendingPhys.map(s => {
+            const wCount = (studentWorkoutsMap[String(s.id)] || []).length;
+            const mCount = (studentMeasuresMap[String(s.id)] || []).length;
+            const tags = [
+              wCount === 0 ? 'Sem treino físico' : '',
+              mCount === 0 ? 'Sem medidas' : '',
+            ].filter(Boolean).join(' · ');
+            return `
+            <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2);padding:12px 14px">
+              <div>
+                <div class="t"><b>${esc(s.nome || 'Aluno')}</b></div>
+                <div class="m">${esc(tags || 'Acompanhamento em dia')}</div>
+              </div>
+              <button type="button" class="btn primary small" data-action="open-student-from-home" data-id="${esc(s.id)}" data-section="${wCount === 0 ? 'treinos' : 'medidas'}">Abrir →</button>
+            </div>`;
+          }).join('')}
+        </div>` : '<p class="empty">Todos os seus alunos estão com fichas físicas e medidas cadastradas.</p>'}
+    </div>`;
+
+    proTabs.push({ id: 'consultoria', label: 'Consultoria', icon: ICON.users, pane: consultoriaPane });
+  }
+
+  // 2. Técnico -> Treinos
+  if (isCoach) {
+    const myClasses = trainerClasses.filter(c =>
+      isRealAdmin() ? true : String(c.trainer_id) === String(currentUserId)
+    );
+    const mySportProtos = workoutProtocols.filter(p => isMyProtocol(p) && p.tipo === 'esportivo');
+    const withSport = myStudents.filter(s => (studentSportWorkoutsMap[String(s.id)] || []).length > 0);
+    const pendingSport = myStudents.filter(s => (studentSportWorkoutsMap[String(s.id)] || []).length === 0);
+
+    const tecnicoPane = `
+    <div class="card">
+      <div class="card-head">
+        <h2>${ICON.trophy} Gestão Esportiva & Turmas</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Turmas & Atletas →</button>
+          <button type="button" class="btn ghost small" data-action="go-nav-shortcut" data-id="protocolos">Protocolos →</button>
+        </div>
+      </div>
+      <div class="grid-3">
+        ${stat('Atletas', myStudents.length)}
+        ${stat('Turmas ativas', myClasses.length)}
+        ${stat('Protocolos esportivos', mySportProtos.length)}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>${ICON.users} Minhas Turmas (${myClasses.length})</h2>
+      ${myClasses.length ? `
+        <div style="display:grid;gap:10px">
+          ${myClasses.map(cls => {
+            const totalMembers = (cls.member_ids || []).length;
+            return `
+            <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2);padding:12px 14px">
+              <div>
+                <div class="t"><b>${esc(cls.nome)}</b> ${cls.esporte ? `<span class="role-chip coach" style="margin-left:6px">${esc(cls.esporte)}</span>` : ''}</div>
+                <div class="m">${totalMembers} ${totalMembers === 1 ? 'atleta' : 'atletas'}${cls.descricao ? ` · ${esc(cls.descricao)}` : ''}</div>
+              </div>
+              <button type="button" class="btn primary small" data-action="open-class-from-home" data-id="${esc(cls.id)}">Abrir →</button>
+            </div>`;
+          }).join('')}
+        </div>` : '<p class="empty">Nenhuma turma criada ainda.</p>'}
+    </div>
+
+    <div class="card">
+      <h2>${ICON.trophy} Atletas sem Treino Esportivo (${pendingSport.length})</h2>
+      ${pendingSport.length ? `
+        <div style="display:grid;gap:10px">
+          ${pendingSport.map(s => `
+            <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2);padding:12px 14px">
+              <div>
+                <div class="t"><b>${esc(s.nome || 'Atleta')}</b></div>
+                <div class="m">${esc(s.esporte || s.notifications?.esporte || 'Esporte não definido')} · ${withSport.includes(s) ? 'Com treino' : 'Sem treino esportivo'}</div>
+              </div>
+              <button type="button" class="btn primary small" data-action="open-student-from-home" data-id="${esc(s.id)}" data-section="treinos">Prescrever →</button>
+            </div>`).join('')}
+        </div>` : '<p class="empty">Todos os seus atletas possuem treinos esportivos ativos.</p>'}
+    </div>`;
+
+    proTabs.push({ id: 'treinos', label: 'Treinos', icon: ICON.trophy, pane: tecnicoPane });
+  }
+
+  // 3. Nutricionista -> Dietas
+  if (isNutri) {
+    const hasDiet = s => {
+      const mp = (s.meal_plan && Object.keys(s.meal_plan).length) ? s.meal_plan : (s.notifications?.mealPlan || {});
+      return Boolean((mp.prescricao && String(mp.prescricao).trim()) || (Array.isArray(mp.refeicoes) && mp.refeicoes.length));
+    };
+    const withDiet = myStudents.filter(hasDiet);
+    const pendingDiet = myStudents.filter(s => !hasDiet(s));
+    const withWaterGoal = myStudents.filter(s => Number(s.water_goal_custom || s.notifications?.waterGoalCustom) > 0);
+
+    const dietasPane = `
+    <div class="card">
+      <div class="card-head">
+        <h2>${ICON.fireInline} Acompanhamento Nutricional</h2>
+        <button type="button" class="btn primary small" data-action="go-nav-shortcut" data-id="alunos">Meus Clientes →</button>
+      </div>
+      <div class="grid-3">
+        ${stat('Clientes', myStudents.length)}
+        ${stat('Com dieta ativa', withDiet.length, `de ${myStudents.length}`)}
+        ${stat('Meta de água custom', withWaterGoal.length)}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>${ICON.dropInline} Aguardando Plano Alimentar (${pendingDiet.length})</h2>
+      ${pendingDiet.length ? `
+        <div style="display:grid;gap:10px">
+          ${pendingDiet.map(s => `
+            <div class="item" style="grid-template-columns:minmax(0,1fr) auto;background:var(--bg-2);padding:12px 14px">
+              <div>
+                <div class="t"><b>${esc(s.nome || 'Cliente')}</b></div>
+                <div class="m">${s.peso ? `${s.peso} kg` : 'Peso não informado'} · Sem dieta prescrita</div>
+              </div>
+              <button type="button" class="btn food small" data-action="open-student-from-home" data-id="${esc(s.id)}" data-section="dieta">Prescrever →</button>
+            </div>`).join('')}
+        </div>` : '<p class="empty">Todos os seus clientes já possuem plano alimentar prescrito.</p>'}
+    </div>`;
+
+    proTabs.push({ id: 'dietas', label: 'Dietas', icon: ICON.fireInline, pane: dietasPane });
+  }
+
+  // 4. Sempre por último: Pessoal
+  proTabs.push({ id: 'pessoal', label: 'Pessoal', icon: ICON.user, pane: pessoalPane });
+
+  activeInicioProTabs = proTabs.map(t => t.id);
+  const activeTab = activeInicioProTabs.includes(inicioProTab) ? inicioProTab : activeInicioProTabs[0];
+  inicioProTab = activeTab;
+  const activeIdx = Math.max(0, activeInicioProTabs.indexOf(activeTab));
+  const count = proTabs.length;
+  const panePct = 100 / count;
+
+  return `
+  <div class="top-tabs" id="inicio-pro-top-tabs" role="tablist" aria-label="Abas de Início" style="grid-template-columns:repeat(${count},minmax(0,1fr))">
+    ${proTabs.map(t => `
+      <button type="button" class="top-tab ${activeTab === t.id ? 'active' : ''}" data-action="set-inicio-pro-tab" data-id="${t.id}">
+        ${t.icon}<span>${t.label}</span>
+      </button>
+    `).join('')}
+  </div>
+  <div class="swipe-viewport" data-swipe-group="inicio-pro" data-swipe-count="${count}" data-swipe-index="${activeIdx}">
+    <div class="swipe-track" id="inicio-pro-swipe-track" style="width:${count * 100}%;transform:translate3d(-${activeIdx * panePct}%,0,0)">
+      ${proTabs.map(t => `<div class="swipe-pane" style="width:${panePct}%">${t.pane}</div>`).join('')}
+    </div>
   </div>`;
 }
 
@@ -4061,7 +4264,7 @@ function renderTreinos() {
     ? allMySportW.filter(sw => !sw.esporte || sw.esporte.toLowerCase() === mySport.toLowerCase())
     : allMySportW;
   const mySportProtocols = canManageSport
-    ? workoutProtocols.filter(p => p.tipo === 'esportivo' && (isRealAdmin() || !p.trainer_id || String(p.trainer_id) === String(currentUserId)))
+    ? workoutProtocols.filter(p => p.tipo === 'esportivo' && isMyProtocol(p))
     : [];
   const showSportTabs = sportEnabled || canManageSport || allMySportW.length > 0;
 
@@ -4127,7 +4330,7 @@ function renderTreinos() {
   })();
 
   const myPhysicalProtocols = canManagePhys
-    ? workoutProtocols.filter(p => (p.tipo || 'fisico') !== 'esportivo' && (isRealAdmin() || !p.trainer_id || String(p.trainer_id) === String(currentUserId)))
+    ? workoutProtocols.filter(p => (p.tipo || 'fisico') !== 'esportivo' && isMyProtocol(p))
     : [];
 
   const physicalCard = `
@@ -5544,6 +5747,50 @@ const ACTIONS = {
       return;
     }
   },
+  'set-inicio-pro-tab': id => {
+    const order = activeInicioProTabs.length ? activeInicioProTabs : ['pessoal'];
+    const valid = order.includes(id) ? id : order[0];
+    inicioProTab = valid;
+    const idx = order.indexOf(valid);
+    if (!setSwipeGroupSmooth('inicio-pro', idx)) {
+      render();
+    }
+  },
+  'go-nav-shortcut': id => {
+    settingsDropdownOpen = false;
+    const target = RENDER[id] ? id : 'inicio';
+    route = target;
+    location.hash = `#/app/${target}`;
+    render(true);
+  },
+  'open-student-from-home': (id, btn) => {
+    if (!canManageStudents()) return;
+    const sec = btn?.dataset?.section || 'dados';
+    settingsDropdownOpen = false;
+    editingClassWorkoutsId = null;
+    editingStudentId = String(id);
+    editingStudentSection = sec;
+    studentTrainingTab = canManagePhysicalStudentWorkouts() ? 'fisico' : 'esportivo';
+    route = 'alunos';
+    location.hash = '#/app/alunos';
+    render(true);
+    window.scrollTo({ top: 0 });
+  },
+  'open-class-from-home': id => {
+    if (!canManageClasses()) return;
+    settingsDropdownOpen = false;
+    editingStudentId = null;
+    editingStudentSection = null;
+    editingClassWorkoutsId = String(id);
+    classStudentsExpanded = false;
+    classTabMenuOpen = false;
+    const tabs = getClassTabs(id);
+    selectedClassWorkoutId = tabs[0] ? String(tabs[0].id) : '';
+    route = 'alunos';
+    location.hash = '#/app/alunos';
+    render(true);
+    window.scrollTo({ top: 0 });
+  },
   'switch-to-app-view': async id => {
     if (isRealAdmin()) {
       const chosen = APP_PREVIEWABLE_ROLES.includes(id) ? id : 'user';
@@ -6470,8 +6717,7 @@ function openWorkoutDialog(w, targetUserId = '', targetStudentName = '') {
 
   // Lista os Protocolos físicos criados por este Personal (agrupados por Protocolo -> Treino A/B/C...)
   const myPhysProtos = workoutProtocols.filter(p =>
-    (p.tipo || 'fisico') !== 'esportivo' &&
-    (S.profile.role === 'admin' || !p.trainer_id || String(p.trainer_id) === String(currentUserId))
+    (p.tipo || 'fisico') !== 'esportivo' && isMyProtocol(p)
   );
   const protoWrap = $('#wf-protocol-wrap');
   const protoSel = $('#wf-protocol-select');
@@ -6525,8 +6771,7 @@ function openSportWorkoutDialog(sw, targetUserId = '', targetStudentName = '', d
 
   // Lista os Protocolos esportivos criados por este Personal (Protocolo -> Treino A/B/C...)
   const mySportProtos = workoutProtocols.filter(p =>
-    p.tipo === 'esportivo' &&
-    (S.profile.role === 'admin' || !p.trainer_id || String(p.trainer_id) === String(currentUserId))
+    p.tipo === 'esportivo' && isMyProtocol(p)
   );
   const swProtoWrap = $('#swf-protocol-wrap');
   const swProtoSel = $('#swf-protocol-select');
@@ -8538,6 +8783,13 @@ function setSwipeGroupSmooth(group, nextIdx) {
     const tab = TRAINING_TABS_ORDER[safeIdx] || 'resumo';
     myTrainingTab = tab;
     $$('#my-training-top-tabs .top-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.id === tab);
+    });
+  } else if (group === 'inicio-pro') {
+    const order = activeInicioProTabs.length ? activeInicioProTabs : ['pessoal'];
+    const tab = order[safeIdx] || order[0];
+    inicioProTab = tab;
+    $$('#inicio-pro-top-tabs .top-tab').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.id === tab);
     });
   }
