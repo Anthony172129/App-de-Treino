@@ -3418,26 +3418,30 @@ function renderAlunos() {
       const stMealPlan = (st.meal_plan && Object.keys(st.meal_plan).length) ? st.meal_plan : (st.notifications?.mealPlan || {});
 
       const permItems = [
-        {
-          key: 'canEditWaterGoal',
-          title: 'Alterar meta diária de Água',
-          desc: 'Permite que o aluno edite sua meta de água em Configurações → Nutrição.',
-        },
-        {
-          key: 'canEditMealPlan',
-          title: 'Registrar / editar Plano Alimentar',
-          desc: 'Permite que o aluno altere o plano alimentar, meta de calorias e meta de proteína em Configurações → Nutrição.',
-        },
-        {
-          key: 'canEditTrainingDays',
-          title: 'Alterar Dias de Treino na semana',
-          desc: 'Permite que o aluno escolha seus dias de treino e descanso em Configurações → Treinos.',
-        },
-        {
-          key: 'canLogMeals',
-          title: 'Registrar refeições do dia',
-          desc: 'Permite que o aluno adicione alimentos e calorias na aba Nutrição.',
-        },
+        ...(allowNutri ? [
+          {
+            key: 'canEditWaterGoal',
+            title: 'Alterar meta diária de Água',
+            desc: 'Permite que o aluno edite sua meta de água em Configurações → Nutrição.',
+          },
+          {
+            key: 'canEditMealPlan',
+            title: 'Registrar / editar Plano Alimentar',
+            desc: 'Permite que o aluno altere o plano alimentar, meta de calorias e meta de proteína em Configurações → Nutrição.',
+          },
+          {
+            key: 'canLogMeals',
+            title: 'Registrar refeições do dia',
+            desc: 'Permite que o aluno adicione alimentos e calorias na aba Nutrição.',
+          },
+        ] : []),
+        ...((allowPhys || allowSport) ? [
+          {
+            key: 'canEditTrainingDays',
+            title: 'Alterar Dias de Treino na semana',
+            desc: 'Permite que o aluno escolha seus dias de treino e descanso em Configurações → Treinos.',
+          },
+        ] : []),
         {
           key: 'canAddMeasures',
           title: 'Registrar novas Medidas corporais',
@@ -4299,18 +4303,38 @@ function renderNutricao() {
   const drankInWorkout = workoutWaterOf(k);
   const sip15 = Math.round(estSweat60 / 4);
 
-  let waterWeek = '';
-  for (let i = 6; i >= 0; i--) {
-    const d = addDays(new Date(), -i), kk = dkey(d), v = waterOf(kk), g = waterGoal(kk);
-    waterWeek += `<div class="week-col"><b>${v ? (v / 1000).toFixed(1) + 'L' : ''}</b>
-      <div class="week-bar ${i === 0 ? 'today' : ''}" style="height:${Math.max(4, clamp01(v / g) * 100)}%;${v ? 'background:linear-gradient(180deg,var(--water),hsl(206 85% 40%))' : ''}"></div>
-      <span>${DAYS_SHORT[d.getDay()]}</span></div>`;
-  }
-
   // Dados de Calorias / Alimentação
   const meals = peek(k).meals, cGoal = kcalGoal(), eaten = kcalIn(k), left = cGoal - eaten;
   const prot = protIn(k), pg = proteinGoal();
   const objetivo = { perder: 'perder peso (−500 kcal)', manter: 'manter o peso', ganhar: 'ganhar massa (+300 kcal)' }[P().objetivo];
+
+  // Gráfico único dos últimos 7 dias: Hidratação (% da meta) + Alimentação (% da meta) lado a lado
+  let dualWeekHtml = '';
+  for (let i = 6; i >= 0; i--) {
+    const d = addDays(new Date(), -i), kk = dkey(d);
+    const wVal = waterOf(kk), wG = waterGoal(kk) || 1;
+    const wRatio = clamp01(wVal / wG);
+    const wPctNum = Math.round((wVal / wG) * 100);
+
+    const cVal = kcalIn(kk), cG = cGoal || 1;
+    const cRatio = clamp01(cVal / cG);
+    const cPctNum = Math.round((cVal / cG) * 100);
+    const cOver = cVal > cG * 1.1;
+
+    const tip = `${DAYS_SHORT[d.getDay()]} (${d.toLocaleDateString('pt-BR')}): Água ${fmt(wVal)} ml (${wPctNum}%) · Alimentação ${fmt(cVal)} kcal (${cPctNum}%)`;
+    dualWeekHtml += `
+      <div class="dual-week-col ${i === 0 ? 'today' : ''}" title="${esc(tip)}">
+        <div class="dual-week-vals">
+          <span class="c-water">${wVal ? `${(wVal / 1000).toFixed(1)}L` : '—'}</span>
+          <span class="${cOver ? 'c-danger' : 'c-food'}">${cVal ? `${fmt(cVal)}` : '—'}</span>
+        </div>
+        <div class="dual-week-bars">
+          <div class="dual-bar water ${wVal ? 'has' : ''}" style="height:${Math.max(4, Math.round(wRatio * 100))}%"></div>
+          <div class="dual-bar food ${cVal ? 'has' : ''} ${cOver ? 'over' : ''}" style="height:${Math.max(4, Math.round(cRatio * 100))}%"></div>
+        </div>
+        <span class="dual-week-day">${DAYS_SHORT[d.getDay()]}</span>
+      </div>`;
+  }
 
   const groupedMeals = MEAL_TYPES.map(t => {
     const items = meals.filter(m => m.tipo === t);
@@ -4366,6 +4390,21 @@ function renderNutricao() {
         <button type="button" class="btn ghost small" data-action="set-nutri-tab" data-id="calorias">Ver detalhes →</button>
       </div>
     </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head" style="margin-bottom:6px">
+      <div>
+        <h2>Últimos 7 dias · Hidratação e Alimentação</h2>
+        <p class="sub" style="margin-bottom:0">Comparativo diário em relação à sua meta de água (L) e calorias (kcal). A linha tracejada indica 100% da meta.</p>
+      </div>
+    </div>
+    <div class="dual-week-legend">
+      <span><i style="background:var(--water)"></i>Hidratação (L / % meta)</span>
+      <span><i style="background:var(--food)"></i>Alimentação (kcal / % meta)</span>
+      <span><i style="background:var(--danger)"></i>Acima de 110% kcal</span>
+    </div>
+    <div class="nutri-dual-week">${dualWeekHtml}</div>
   </div>`;
 
   const waterSection = `
@@ -4407,15 +4446,9 @@ function renderNutricao() {
     </div>
   </div>
 
-  <div class="grid-2">
-    <div class="card">
-      <h2>Registros de água hoje</h2>
-      ${water.length ? `<ul class="list" style="margin-top:12px">${[...water].reverse().map(w => `<li class="item"><div><div class="t">${ICON.dropInline} ${w.duranteTreino ? 'Água durante o treino' : 'Água do dia'}</div><div class="m">${w.hora}</div></div><div class="val c-water">${fmt(w.ml)} ml</div>${del('del-water', w.id)}</li>`).join('')}</ul>` : '<p class="empty">Nenhum registro ainda. Comece com um copo.</p>'}
-    </div>
-    <div class="card">
-      <h2>Hidratação · Últimos 7 dias</h2><p class="sub">Meta diária: ${fmt(basal)} ml basal + reposição dos treinos</p>
-      <div class="week">${waterWeek}</div>
-    </div>
+  <div class="card">
+    <h2>Registros de água hoje</h2>
+    ${water.length ? `<ul class="list" style="margin-top:12px">${[...water].reverse().map(w => `<li class="item"><div><div class="t">${ICON.dropInline} ${w.duranteTreino ? 'Água durante o treino' : 'Água do dia'}</div><div class="m">${w.hora}</div></div><div class="val c-water">${fmt(w.ml)} ml</div>${del('del-water', w.id)}</li>`).join('')}</ul>` : '<p class="empty">Nenhum registro ainda. Comece com um copo.</p>'}
   </div>`;
 
   const foodSection = `
@@ -5269,11 +5302,6 @@ function render(animate = false) {
 
   const settingsBtn = $('#topbar-settings-btn');
   if (settingsBtn) settingsBtn.classList.toggle('active', route === 'configuracoes' || settingsDropdownOpen);
-
-  // Na barra lateral do /app não há mais botão Sair (fica em Mais -> Conta)
-  $('#nav-user').innerHTML = `
-    <div>Conectado como <b style="color:var(--text)">${esc(displayName)}</b></div>
-    <div class="nav-user-email">${esc(formatRolesLabels(effRoles, true))}</div>`;
 
   renderAlertBanners();
 
@@ -7659,14 +7687,21 @@ const FORMS = {
   },
 
   'trainer-save-student-permissions': async f => {
-    if (!canManageStudents()) return toast('Apenas Personal Trainers e Nutricionistas podem alterar permissões.');
+    if (!canManageStudents()) return toast('Apenas profissionais autorizados podem alterar permissões.');
     const studentId = (f.student_id?.value || '').trim();
     const st = allProfilesList.find(u => String(u.id) === String(studentId));
     if (!st) return toast('Aluno não encontrado.');
 
-    const perms = {};
+    const allowNutri = canPrescribeStudentNutrition();
+    const allowWorkouts = canManageStudentWorkouts();
+    const nutriKeys = ['canEditWaterGoal', 'canEditMealPlan', 'canLogMeals'];
+    const workoutKeys = ['canEditTrainingDays'];
+
+    const perms = { ...getStudentPermissions(st) };
     Object.keys(DEFAULT_STUDENT_PERMISSIONS).forEach(k => {
-      perms[k] = Boolean(f[k]?.checked);
+      if (nutriKeys.includes(k) && !allowNutri) return;
+      if (workoutKeys.includes(k) && !allowWorkouts) return;
+      if (f[k]) perms[k] = Boolean(f[k].checked);
     });
     st.student_permissions = perms;
     st.studentPermissions = perms;
